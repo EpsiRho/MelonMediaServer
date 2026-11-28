@@ -18,8 +18,7 @@
       <p>
         At home, Melon just works: anything on the same network can find it. Remote
         Access is for listening when you're out, on mobile data or at a friend's place.
-        Melon can set it up for you, no domain name or port forwarding guide needed,
-        and nothing runs on anyone else's server.
+        Melon can set it up for you, no domain name or port forwarding guide needed.
       </p>
 
       <h2 id="before">Before you turn it on</h2>
@@ -35,8 +34,8 @@
       <h2 id="setup">Setting it up</h2>
       <p>
         Open <strong>Networking</strong> in MelonGUI or MelonCLI and pick
-        <strong>Set up Remote Access</strong>. You'll get the warning above, then Melon
-        checks your network for a few seconds. It looks at:
+        <strong>Set up Remote Access</strong>. Melon
+        checks your network for a few seconds and looks at:
       </p>
       <ul>
         <li><strong>Your public address</strong>, the one the internet sees.</li>
@@ -72,9 +71,7 @@
       <p>
         One more catch: most routers block incoming IPv6 connections until you allow them.
         If phones can't connect over IPv6, look for an IPv6 firewall (or "pinhole") setting
-        in your router and allow TCP port <code>14525</code> to this computer. Testing from
-        the same computer doesn't count, it never leaves your house. Try a phone on mobile
-        data with Wi-Fi off.
+        in your router. On AT&T routers, this is often listed as Firewall Advanced -> Reflexive ACL, which should be turned off.
       </p>
 
       <h3 id="pkarr">Pkarr</h3>
@@ -91,8 +88,8 @@
       </p>
 
       <p>
-        Pick <strong>Turn on</strong> and you're done. The Networking page shows whether
-        it's working, and it says so once the first app connects from outside.
+        Pick <strong>Turn on</strong> and you're done. The Networking page will show you if
+        it's working.
       </p>
 
       <h2 id="advanced">Advanced setup</h2>
@@ -102,12 +99,12 @@
           <strong>Reverse proxy</strong>: you run something like Caddy in front of Melon
           with your own domain. Enter the address apps should use, like
           <code>https://music.example.com</code>. The
-          <a href="/Guides/Installation.html#caddy">Caddy guide</a> walks through it.
+          <a href="/Guides/Installation.html#caddy">Caddy guide</a> will walk you through it.
         </li>
         <li>
           <strong>Tailscale</strong>: if <a href="https://tailscale.com/download">Tailscale</a>
           is installed and connected, Melon can use it. Nothing is open to the internet
-          at all, but every phone needs Tailscale too. Good if you're behind CGNAT with no IPv6.
+          at all, but every client device needs Tailscale connected as a VPN too. Good if you're behind CGNAT with no IPv6.
         </li>
         <li>
           <strong>Custom listening URL and certificate</strong>: the old manual setup.
@@ -141,14 +138,13 @@
       <p>
         Invite QR codes and links carry Melon's addresses too, so a friend can sign up
         from their own house. That only works with Remote Access on. With it off, the
-        invite only works on your home network, and MelonGUI and MelonCLI tell you so
-        when you make one.
+        invite only works for devices on your home network.
       </p>
 
       <h2 id="turning-off">Turning it off</h2>
       <p>
         <strong>Turn off Remote Access</strong> on the Networking page closes the router
-        port, stops publishing to Pkarr, and goes back to home-only. Apps keep working at home.
+        port, stops publishing to Pkarr, and goes back to home-only.
       </p>
     </div>
     </div>
