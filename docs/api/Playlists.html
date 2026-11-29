@@ -120,6 +120,7 @@
             <li><strong>description</strong> (string, optional): A description for the playlist.</li>
             <li><strong>ids</strong> (<code>List&lt;string&gt;</code>, optional): A list of track IDs to add to the
                 playlist.</li>
+            <li><strong>tags</strong> (<code>List&lt;string&gt;</code>, optional): Tags for the new playlist.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
@@ -227,6 +228,8 @@
                 playlist.</li>
             <li><strong>publicEditing</strong> (string, optional): Public editing flag (true/false).</li>
             <li><strong>publicViewing</strong> (string, optional): Public viewing flag (true/false).</li>
+            <li><strong>tags</strong> (<code>List&lt;string&gt;</code>, optional): Replaces the playlist's tags. Tags are free text; they are trimmed, de-duplicated (ignoring case), and capped at 32 tags of 48 characters.</li>
+            <li><strong>clearTags</strong> (bool, optional): Removes every tag.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
@@ -304,6 +307,7 @@
             <li><strong>page</strong> (int, required): The page number for pagination.</li>
             <li><strong>count</strong> (int, required): The number of playlists per page.</li>
             <li><strong>name</strong> (string, optional): A keyword to search by playlist name.</li>
+            <li><strong>tag</strong> (string, optional): Only playlists with this tag (ignoring case).</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>

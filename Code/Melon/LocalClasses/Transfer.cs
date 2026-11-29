@@ -190,12 +190,13 @@ namespace Melon.LocalClasses
             plst.ArtworkPath = "";
             plst.Tracks = tracks;
             plst.TrackCount = tracks.Count();
+            plst.Tags = [];
             if (collection)
                 NewMelonDB.GetCollection<Collection>("Collections").InsertOne(new Collection
                 {
                     _id = plst._id, Name = plst.Name, Owner = user, Description = plst.Description,
                     Tracks = tracks, TrackCount = tracks.Count, AndFilters = [], OrFilters = [],
-                    ArtworkPath = "", Editors = [], Viewers = [], StaticMembership = true
+                    ArtworkPath = "", Editors = [], Viewers = [], Tags = [], StaticMembership = true
                 });
             else PlaylistsCollection.InsertOne(plst);
 

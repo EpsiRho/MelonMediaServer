@@ -14,6 +14,8 @@ namespace Melon.Models
         public bool PublicEditing { get; set; }
         /// <summary>The view the playlist/collection opens in: "tracks", "albums" or "artists" (null = tracks).</summary>
         public string DefaultView { get; set; }
+        /// <summary>Free-text tags the owner groups mixes by ("Chill", "Best of Artists"). Null on older documents.</summary>
+        public List<string> Tags { get; set; }
         public string ArtworkPath { get; set; }
         public List<string> AndFilters { get; set; }
         public List<string> OrFilters { get; set; }
@@ -33,6 +35,8 @@ namespace Melon.Models
         public bool PublicEditing { get; set; }
         /// <summary>The view the playlist/collection opens in: "tracks", "albums" or "artists" (null = tracks).</summary>
         public string DefaultView { get; set; }
+        /// <summary>Free-text tags the owner groups mixes by ("Chill", "Best of Artists"). Null on older documents.</summary>
+        public List<string> Tags { get; set; }
         public List<string> AndFilters { get; set; }
         public List<string> OrFilters { get; set; }
     }

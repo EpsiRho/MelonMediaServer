@@ -40,7 +40,7 @@ namespace MelonWebApi.Controllers
         /// <response code="401">If the user does not have permission to perform this action.</response>
         [Authorize(Roles = "Admin,User")]
         [HttpPost("create")]
-        public ObjectResult CreateCollection(string name, string description = "", [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string defaultView = "")
+        public ObjectResult CreateCollection(string name, string description = "", [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string defaultView = "", [FromQuery] List<string> tags = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -77,6 +77,7 @@ namespace MelonWebApi.Controllers
             col.PublicViewing = false;
             col.PublicEditing = false;
             col.ArtworkPath = "";
+            col.Tags = MixTags.Normalize(tags);
             col.DefaultView = new[] { "tracks", "albums", "artists" }.Contains(defaultView) ? defaultView : "tracks";
             col.Tracks = MelonAPI.FindTracks(andFilters, orFilters, curId, -1, -1).Select(x => new DbLink(x)).ToList();
             col.TrackCount = col.Tracks.Count();
@@ -351,7 +352,8 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin, User")]
         [HttpPost("update")]
         public ObjectResult updateCollection(string id, string description = "", string name = "", [FromQuery] List<string> editors = null, [FromQuery] List<string> viewers = null,
-                                           string publicEditing = "", string publicViewing = "", string defaultView = "", bool clearDescription = false)
+                                           string publicEditing = "", string publicViewing = "", string defaultView = "", bool clearDescription = false,
+                                           [FromQuery] List<string> tags = null, bool clearTags = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -423,6 +425,9 @@ namespace MelonWebApi.Controllers
                     }
                     collection.DefaultView = defaultView;
                 }
+                // Tags: a list replaces them all; clearTags empties them (a query string can't carry an empty list).
+                if (clearTags) collection.Tags = new List<string>();
+                else if (tags != null && tags.Count > 0) collection.Tags = MixTags.Normalize(tags);
 
                 ColCollection.ReplaceOne(cFilter, collection);
             }
@@ -507,7 +512,7 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If Collection cannot be found.</response>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("search")]
-        public ObjectResult SearchCollections(int page, int count, string name="")
+        public ObjectResult SearchCollections(int page, int count, string name="", string tag = "")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -533,6 +538,8 @@ namespace MelonWebApi.Controllers
             // Combine filters with OR
             var combinedFilter = Builders<Collection>.Filter.Or(ownerFilter, viewersFilter, publicViewingFilter, EditorsFilter);
             combinedFilter = combinedFilter & Builders<Collection>.Filter.Regex(x=>x.Name, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(name ?? ""), "i"));
+            if (!string.IsNullOrWhiteSpace(tag))
+                combinedFilter = combinedFilter & Builders<Collection>.Filter.Regex("Tags", new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(tag.Trim()) + "$", "i"));
             var plstProjection = Builders<Collection>.Projection.Exclude(x => x.Tracks)
                                                               .Exclude(x => x.ArtworkPath);
 

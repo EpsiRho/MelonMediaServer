@@ -135,6 +135,7 @@
                 for a track to be included.</li>
             <li><strong>orFilters</strong> (<code>List&lt;string&gt;</code>, optional): Filters where at least one must
                 match for a track to be included.</li>
+            <li><strong>tags</strong> (<code>List&lt;string&gt;</code>, optional): Tags for the new collection.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
@@ -254,6 +255,8 @@
                 the collection.</li>
             <li><strong>publicEditing</strong> (string, optional): Indicates if public editing is allowed.</li>
             <li><strong>publicViewing</strong> (string, optional): Indicates if public viewing is allowed.</li>
+            <li><strong>tags</strong> (<code>List&lt;string&gt;</code>, optional): Replaces the collection's tags. Tags are free text; they are trimmed, de-duplicated (ignoring case), and capped at 32 tags of 48 characters.</li>
+            <li><strong>clearTags</strong> (bool, optional): Removes every tag.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
@@ -307,6 +310,7 @@
             <li><strong>page</strong> (int, required): The page of results to retrieve.</li>
             <li><strong>count</strong> (int, required): The number of results per page.</li>
             <li><strong>name</strong> (string, optional): The name of the collection to search for.</li>
+            <li><strong>tag</strong> (string, optional): Only collections with this tag (ignoring case).</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
