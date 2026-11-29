@@ -39,6 +39,9 @@ namespace MelonInstaller
                 return 0;
             }
 
+            if (LaunchArgs.ContainsKey("installFfmpeg"))
+                return await FfmpegSetup.InstallAsync(installPath);
+
             if (!Console.IsOutputRedirected && !LaunchArgs.ContainsKey("update")) ClearConsole();
 
             var resources = typeof(Program).Assembly.GetManifestResourceNames();

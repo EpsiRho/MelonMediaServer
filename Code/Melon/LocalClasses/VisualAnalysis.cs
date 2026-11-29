@@ -47,11 +47,11 @@ internal static class VisualAnalysis
                 BuildMoments(trackId, signal.DurationSeconds, temporal, beats));
     }
 
-    /// <summary>Decodes to mono at <paramref name="rate"/> with NAudio, so Nova never needs ffmpeg.</summary>
+    /// <summary>Decodes to mono at <paramref name="rate"/> for Nova.</summary>
     internal static MonoSignal DecodeMono(string path, int rate, CancellationToken token)
     {
-        using var reader = AudioFiles.OpenReader(path);
-        ISampleProvider provider = reader;
+        using var reader = AudioFiles.OpenVisualReader(path);
+        ISampleProvider provider = reader as ISampleProvider ?? reader.ToSampleProvider();
         int channels = reader.WaveFormat.Channels;
         if (reader.WaveFormat.SampleRate != rate) provider = new WdlResamplingSampleProvider(provider, rate);
         var samples = new List<float>((int)Math.Min(int.MaxValue / 2, reader.TotalTime.TotalSeconds * rate + 4096));

@@ -93,9 +93,11 @@ namespace MelonInstaller.Classes
                     RestartServer(installPath);
                 }
             }
-            else if (!LaunchArgs.ContainsKey("noLaunch"))
+            else
             {
-                LaunchController();
+                bool launch = !LaunchArgs.ContainsKey("noLaunch");
+                await FfmpegSetup.OfferIfMissingAsync(installPath, interactive: launch);
+                if (launch) LaunchController();
             }
         }
 

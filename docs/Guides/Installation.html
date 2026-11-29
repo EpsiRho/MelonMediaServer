@@ -20,8 +20,8 @@
     <div class="content">
       <h1 id="installation">Installation</h1>
       <p>
-        Melon releases come with everything they need to run, so you don't need
-        .NET installed. The one thing Melon needs from you is a database.
+        Melon releases include the .NET runtime. Set up a database before
+        starting the server.
       </p>
 
       <h2 id="mongodb">MongoDB</h2>
@@ -40,6 +40,26 @@
           or <a href="https://www.mongodb.com/docs/manual/tutorial/install-mongodb-on-os-x/">macOS</a> guide.
         </li>
       </ul>
+
+      <h2 id="ffmpeg">FFmpeg for visuals</h2>
+      <p>
+        On Linux and macOS, install <a href="https://ffmpeg.org/download.html">FFmpeg</a>
+        to generate waveforms, spectrum frames, beat times and moments for
+        compressed audio such as FLAC, MP3, M4A and Ogg. Basic PCM WAV visuals work
+        without FFmpeg.
+      </p>
+      <p>MelonInstaller can install FFmpeg during interactive setup. To add it later, run:</p>
+      <pre><code class="language-bash">./MelonInstaller -installFfmpeg</code></pre>
+      <p>
+        This command checks for an existing installation and uses APT, DNF,
+        Pacman or Homebrew if the tools are missing. If your system uses another
+        package manager, install FFmpeg through it. Melon looks for
+        <code>ffmpeg</code> and <code>ffprobe</code> beside the server executable,
+        on the server process's <code>PATH</code>, and in standard system and
+        Homebrew locations. For a custom installation, set
+        <code>MELON_FFMPEG_DIR</code> to the absolute path of the directory
+        containing both tools in the server process's environment.
+      </p>
 
       <h2 id="install-melon">Install Melon</h2>
       <p>
