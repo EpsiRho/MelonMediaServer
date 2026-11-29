@@ -567,7 +567,8 @@ namespace MelonWebApi.Controllers
             var stamp = File.GetLastWriteTimeUtc(sourcePath).Ticks;
             // The EQ part is a hash of the filter's sound settings, so editing a filter gets a fresh encode.
             var eqKey = eq == null ? "" : "_eq" + EqFilters.Fingerprint(eq);
-            var dest = Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}.mp3");
+            // "_g": encodes from before the gapless header was written are left for Trim to clear, not served.
+            var dest = Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_g.mp3");
             if (File.Exists(dest)) { try { File.SetLastAccessTimeUtc(dest, DateTime.UtcNow); } catch { } return dest; }
             var lazy = _inflight.GetOrAdd(dest, d => new Lazy<Task<string>>(() => Task.Run(() => Encode(sourcePath, d, kbps, eq))));
             try { return await lazy.Value.WaitAsync(ct); }
@@ -588,7 +589,10 @@ namespace MelonWebApi.Controllers
                     IWaveProvider input = rate == reader.WaveFormat.SampleRate
                         ? (eq == null ? reader : source.ToWaveProvider())
                         : new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(source, rate).ToWaveProvider();
-                    using var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
+                    // Read/write, not write-only: LAME only writes its gapless header (the Info frame recording the
+                    // encoder delay and padding) on a stream it can read back. Without it every transcode starts and
+                    // ends with ~25 ms of silence no player can trim, a cut and a click between songs of a continuous mix.
+                    using var fs = new FileStream(part, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 16);
                     using var writer = new LameMP3FileWriter(fs, input.WaveFormat, new LameConfig { BitRate = kbps, OutputSampleRate = rate });
                     var buffer = new byte[input.WaveFormat.AverageBytesPerSecond];
                     int read;
