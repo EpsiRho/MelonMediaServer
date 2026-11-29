@@ -224,19 +224,34 @@ internal sealed class Terminal(ConsoleWindowManager window, CancellationToken to
         using var cancel = token.Register(() => answer.TrySetCanceled(token));
         await window.InvokeAsync(() =>
         {
-            var hints = new List<(string, string)> { (multiline ? "Ctrl+S" : "Enter", translate("Save")) };
-            if (multiline) hints.Add(("Enter", translate("New line")));
+            // Multiline: Enter adds a line, and saving needs no modifier keys. Shift+Enter only reaches the app in
+            // terminals that report it (Windows Terminal does; Konsole, Alacritty and most Linux and macOS terminals
+            // send a plain Enter), so the box gets a Save button that Tab moves to and Enter presses. Ctrl+S and
+            // Shift+Enter (where it arrives) are shortcuts for the same thing.
+            var hints = new List<(string, string)>();
+            if (multiline) { hints.Add(("Enter", translate("New line"))); hints.Add(("Tab, Enter", translate("Save"))); hints.Add(("Ctrl+S", translate("Save"))); }
+            else hints.Add(("Enter", translate("Save")));
             if (secret) hints.Add(("Ctrl+R", translate("Reveal")));
             hints.Add(("Esc", translate("Back")));
             var sub = new Screen(Draw.Clean(title)) { Hints = hints };
             if (help.Length > 0) sub.PanelBlocks.Add(new Para(help, Tone.Muted));
             var box = Style(new TextBox { Text = value, HideCharacters = secret, Multiline = multiline, OnEnter = (text, _) => answer.TrySetResult(text) });
-            // Shift+Enter still saves where the terminal reports it (Windows Terminal does), but most Linux and macOS
-            // terminals send it as a plain Enter (Konsole sends ESC O M, which .NET also reads as Enter), so it would
-            // only add a line. Ctrl+S arrives intact everywhere, so it's the save key the hints show.
-            if (multiline) box.RegisterKeyboardControl(ConsoleKey.S, () => answer.TrySetResult(box.Text ?? ""), "Save", requireControl: true);
-            Overlay(sub, page => page.Children.Add(box),
-                a => Place(box, a.X, a.Y, a.W, multiline ? Math.Max(3, a.H) : 3),
+            Button? save = null;
+            if (multiline)
+            {
+                box.RegisterKeyboardControl(ConsoleKey.S, () => answer.TrySetResult(box.Text ?? ""), "Save", requireControl: true);
+                save = Style(new Button { Text = translate("Save"), OnPressed = () => answer.TrySetResult(box.Text ?? "") });
+                save.FocusedForeground = P.AccentInk;
+                save.FocusedBackground = P.Accent;
+            }
+            Overlay(sub, page => { page.Children.Add(box); if (save != null) page.Children.Add(save); },
+                a =>
+                {
+                    if (save == null) { Place(box, a.X, a.Y, a.W, 3); return; }
+                    var height = Math.Max(3, a.H - 2);
+                    Place(box, a.X, a.Y, a.W, height);
+                    Place(save, a.X, a.Y + height + 1, Draw.Width(save.Text) + 4, 1);
+                },
                 box, () => answer.TrySetException(new Back()));
         });
         return await answer.Task;
