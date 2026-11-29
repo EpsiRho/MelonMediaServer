@@ -752,10 +752,37 @@ namespace MelonWebApi.Controllers
                 return new ObjectResult("Track Does Not Have Lyrics") { StatusCode = 404 };
             }
 
-            string txt = System.IO.File.ReadAllText(track.LyricsPath);
+            string txt = ReadLyricsText(track.LyricsPath);
 
             args.SendEvent("Lyrics sent", 200, Program.mWebApi);
             return new ObjectResult(txt) { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// Reads an .lrc file whatever its encoding. Many are saved as Windows-1252 / Latin-1 rather than UTF-8, and
+        /// reading those as UTF-8 turns accented letters (é, è, ç...) into replacement symbols. A byte order mark wins;
+        /// otherwise UTF-8 if the bytes are valid UTF-8, else Latin-1.
+        /// </summary>
+        private static string ReadLyricsText(string path)
+        {
+            var bytes = System.IO.File.ReadAllBytes(path);
+            if (bytes.Length >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF)) ||
+                bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            {
+                using var reader = new StreamReader(new MemoryStream(bytes), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                return reader.ReadToEnd();
+            }
+            try
+            {
+                return new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
+            }
+            catch (System.Text.DecoderFallbackException)
+            {
+                // Windows-1252 rather than plain Latin-1, so curly quotes and apostrophes (’ is common in French)
+                // come out right too.
+                var cp1252 = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(1252);
+                return (cp1252 ?? System.Text.Encoding.Latin1).GetString(bytes);
+            }
         }
     }
 }
