@@ -1,6 +1,7 @@
 using Melon.Models;
 using MelonInstaller.Models;
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using static MelonInstaller.Program;
@@ -70,7 +71,7 @@ namespace MelonInstaller.Classes
             {
                 using (var progress = new ProgressLine(StringsManager.GetString("MelonExtracting")!))
                     ZipManager.ExtractZip(installTemp, installPath, new Progress<double>(progress.Report)).Wait();
-                SetLinuxExecutableBits();
+                MarkExecutables(installTemp, installPath);
                 Console.WriteLine($"[+] {StringsManager.GetString("MelonExtracted")} {installPath.Replace("\\", "/")}");
             }
             catch (Exception e)
@@ -100,18 +101,48 @@ namespace MelonInstaller.Classes
             }
         }
 
-        private static void SetLinuxExecutableBits()
+        /// <summary>
+        /// On Linux and macOS, makes the bundle's programs runnable again: the server, the CLI, the installer the
+        /// server starts for updates, and anything added to the bundle later. Zips made on Windows or with
+        /// Compress-Archive don't record Unix permissions, so those files extract as plain data and won't start.
+        /// Rather than keep a list of names, every extracted file is checked for an ELF or Mach-O header (or a #!
+        /// line), and execute is granted to whoever can already read it, like chmod a+X.
+        /// </summary>
+        private static void MarkExecutables(string archive, string destination)
         {
-            if (!OperatingSystem.IsLinux()) return;
+            if (OperatingSystem.IsWindows()) return;
 
-            foreach (var relativePath in new[] { Path.Combine("CLI", "MelonCLI"), Path.Combine("Server", "MelonWebApi") })
+            using var zip = ZipFile.OpenRead(archive);
+            foreach (var entry in zip.Entries)
             {
-                var path = Path.Combine(installPath, relativePath);
-                if (!File.Exists(path)) continue;
+                if (entry.FullName.EndsWith('/') || entry.Length < 4) continue;
+                var path = Path.GetFullPath(Path.Combine(destination, entry.FullName));
+                if (!File.Exists(path) || !IsNativeProgram(path)) continue;
 
                 var mode = File.GetUnixFileMode(path);
-                File.SetUnixFileMode(path, mode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+                if (mode.HasFlag(UnixFileMode.UserRead)) mode |= UnixFileMode.UserExecute;
+                if (mode.HasFlag(UnixFileMode.GroupRead)) mode |= UnixFileMode.GroupExecute;
+                if (mode.HasFlag(UnixFileMode.OtherRead)) mode |= UnixFileMode.OtherExecute;
+                File.SetUnixFileMode(path, mode);
             }
+        }
+
+        /// <summary>True for ELF (Linux) and Mach-O thin or universal (macOS) binaries, and for #! scripts.</summary>
+        private static bool IsNativeProgram(string path)
+        {
+            Span<byte> head = stackalloc byte[4];
+            using (var file = File.OpenRead(path))
+                if (file.ReadAtLeast(head, 4, throwOnEndOfStream: false) < 4) return false;
+
+            if (head[0] == (byte)'#' && head[1] == (byte)'!') return true;
+            return BitConverter.ToUInt32(head) switch
+            {
+                0x464C457F => true,               // ELF: 7F 'E' 'L' 'F'
+                0xFEEDFACF or 0xCFFAEDFE => true, // Mach-O 64-bit, either byte order
+                0xFEEDFACE or 0xCEFAEDFE => true, // Mach-O 32-bit, either byte order
+                0xCAFEBABE or 0xBEBAFECA => true, // universal (fat) Mach-O
+                _ => false,
+            };
         }
 
         /// <summary>
