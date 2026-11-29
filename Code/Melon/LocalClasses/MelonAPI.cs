@@ -578,16 +578,16 @@ namespace Melon.LocalClasses
                         sortDefinition = Builders<Track>.Sort.Ascending(x => x.Name);
                         break;
                     case "DateAddedDesc":
-                        sortDefinition = Builders<Track>.Sort.Descending(x => x.DateAdded);
+                        sortDefinition = Builders<Track>.Sort.Descending(x => x.DateAdded).Descending(x => x.LastModified).Ascending(x => x.Name); // one scan stamps every track alike: the file date tells them apart
                         break;
                     case "DateAddedAsc":
-                        sortDefinition = Builders<Track>.Sort.Ascending(x => x.DateAdded);
+                        sortDefinition = Builders<Track>.Sort.Ascending(x => x.DateAdded).Ascending(x => x.LastModified).Ascending(x => x.Name); // one scan stamps every track alike: the file date tells them apart
                         break;
                     case "ReleaseDateDesc":
-                        sortDefinition = Builders<Track>.Sort.Descending(x => x.ReleaseDate);
+                        sortDefinition = Builders<Track>.Sort.Descending(x => x.ReleaseDate).Ascending(x => x.Name);
                         break;
                     case "ReleaseDateAsc":
-                        sortDefinition = Builders<Track>.Sort.Ascending(x => x.ReleaseDate);
+                        sortDefinition = Builders<Track>.Sort.Ascending(x => x.ReleaseDate).Ascending(x => x.Name);
                         break;
                     case "PlayCountDesc":
                         needsAggregate = true;
@@ -605,7 +605,7 @@ namespace Melon.LocalClasses
 
                 if (needsAggregate)
                 {
-                    combinedFilter = Builders<Track>.Filter.And(combinedFilter, Builders<Track>.Filter.ElemMatch(x => x.PlayCounts, Builders<UserStat>.Filter.Eq(x => x.UserId, UserId)));
+                    // Unplayed items stay in (as 0 plays): "Least played" starts with what you have never played.
                     var responseTrackProjection = new BsonDocument {
                         { "_id", 1 },
                         { "Album", 1 },
@@ -640,7 +640,7 @@ namespace Melon.LocalClasses
                                 { "as", "item" },
                                 { "cond", new BsonDocument("$eq", new BsonArray { "$$item.UserId", UserId }) }
                             })) },
-                            { "in", new BsonDocument("$arrayElemAt", new BsonArray { "$$filteredItems.Value", 0 }) }
+                            { "in", new BsonDocument("$ifNull", new BsonArray { new BsonDocument("$arrayElemAt", new BsonArray { "$$filteredItems.Value", 0 }), 0 }) }
                         }) }
                     };
                     var projection = Builders<BsonDocument>.Projection.Include("Album")
@@ -676,7 +676,7 @@ namespace Melon.LocalClasses
                             var pipeline = TracksCollection.Aggregate()
                                             .Match(combinedFilter)
                                             .Project(responseTrackProjection)
-                                            .Sort(new BsonDocument("SortValue", -1))
+                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Track>(projection);
@@ -686,7 +686,7 @@ namespace Melon.LocalClasses
                             var pipelineAsc = TracksCollection.Aggregate()
                                             .Match(combinedFilter)
                                             .Project(responseTrackProjection)
-                                            .Sort(new BsonDocument("SortValue", 1))
+                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Track>(projection);
@@ -955,16 +955,16 @@ namespace Melon.LocalClasses
                         sortDefinition = Builders<Album>.Sort.Ascending(x => x.Name);
                         break;
                     case "DateAddedDesc":
-                        sortDefinition = Builders<Album>.Sort.Descending(x => x.DateAdded);
+                        sortDefinition = Builders<Album>.Sort.Descending(x => x.DateAdded).Ascending(x => x.Name);
                         break;
                     case "DateAddedAsc":
-                        sortDefinition = Builders<Album>.Sort.Ascending(x => x.DateAdded);
+                        sortDefinition = Builders<Album>.Sort.Ascending(x => x.DateAdded).Ascending(x => x.Name);
                         break;
                     case "ReleaseDateDesc":
-                        sortDefinition = Builders<Album>.Sort.Descending(x => x.ReleaseDate);
+                        sortDefinition = Builders<Album>.Sort.Descending(x => x.ReleaseDate).Ascending(x => x.Name);
                         break;
                     case "ReleaseDateAsc":
-                        sortDefinition = Builders<Album>.Sort.Ascending(x => x.ReleaseDate);
+                        sortDefinition = Builders<Album>.Sort.Ascending(x => x.ReleaseDate).Ascending(x => x.Name);
                         break;
                     case "PlayCountDesc":
                         needsAggregate = true;
@@ -976,7 +976,7 @@ namespace Melon.LocalClasses
 
                 if (needsAggregate)
                 {
-                    combinedFilter = Builders<Album>.Filter.And(combinedFilter, Builders<Album>.Filter.ElemMatch(x => x.PlayCounts, Builders<UserStat>.Filter.Eq(x => x.UserId, UserId)));
+                    // Unplayed items stay in (as 0 plays): "Least played" starts with what you have never played.
                     var responseAlbumProjection = new BsonDocument {
                         { "_id", 1 },
                         { "TotalDiscs", 1 },
@@ -1003,7 +1003,7 @@ namespace Melon.LocalClasses
                                 { "as", "item" },
                                 { "cond", new BsonDocument("$eq", new BsonArray { "$$item.UserId", UserId }) }
                             })) },
-                            { "in", new BsonDocument("$arrayElemAt", new BsonArray { "$$filteredItems.Value", 0 }) }
+                            { "in", new BsonDocument("$ifNull", new BsonArray { new BsonDocument("$arrayElemAt", new BsonArray { "$$filteredItems.Value", 0 }), 0 }) }
                         }) }
                     };
                     var projection = Builders<BsonDocument>.Projection
@@ -1033,7 +1033,7 @@ namespace Melon.LocalClasses
                             var pipeline = AlbumsCollection.Aggregate()
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument("SortValue", -1))
+                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Album>(projection);
@@ -1043,7 +1043,7 @@ namespace Melon.LocalClasses
                             var pipelineAsc = AlbumsCollection.Aggregate()
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument("SortValue", 1))
+                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Album>(projection);
@@ -1259,10 +1259,10 @@ namespace Melon.LocalClasses
                         sortDefinition = Builders<Artist>.Sort.Ascending(x => x.Name);
                         break;
                     case "DateAddedDesc":
-                        sortDefinition = Builders<Artist>.Sort.Descending(x => x.DateAdded);
+                        sortDefinition = Builders<Artist>.Sort.Descending(x => x.DateAdded).Ascending(x => x.Name);
                         break;
                     case "DateAddedAsc":
-                        sortDefinition = Builders<Artist>.Sort.Ascending(x => x.DateAdded);
+                        sortDefinition = Builders<Artist>.Sort.Ascending(x => x.DateAdded).Ascending(x => x.Name);
                         break;
                     case "PlayCountDesc":
                         needsAggregate = true;
@@ -1274,7 +1274,7 @@ namespace Melon.LocalClasses
 
                 if (needsAggregate)
                 {
-                    combinedFilter = Builders<Artist>.Filter.And(combinedFilter, Builders<Artist>.Filter.ElemMatch(x => x.PlayCounts, Builders<UserStat>.Filter.Eq(x => x.UserId, UserId)));
+                    // Unplayed items stay in (as 0 plays): "Least played" starts with what you have never played.
                     var responseAlbumProjection = new BsonDocument {
                         { "_id", 1 },
                         { "Name", 1 },
@@ -1295,7 +1295,7 @@ namespace Melon.LocalClasses
                                 { "as", "item" },
                                 { "cond", new BsonDocument("$eq", new BsonArray { "$$item.UserId", UserId }) }
                             })) },
-                            { "in", new BsonDocument("$arrayElemAt", new BsonArray { "$$filteredItems.Value", 0 }) }
+                            { "in", new BsonDocument("$ifNull", new BsonArray { new BsonDocument("$arrayElemAt", new BsonArray { "$$filteredItems.Value", 0 }), 0 }) }
                         }) }
                     };
                     var projection = Builders<BsonDocument>.Projection
@@ -1318,7 +1318,7 @@ namespace Melon.LocalClasses
                             var pipeline = ArtistsCollection.Aggregate()
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument("SortValue", -1))
+                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Artist>(projection);
@@ -1328,7 +1328,7 @@ namespace Melon.LocalClasses
                             var pipelineAsc = ArtistsCollection.Aggregate()
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument("SortValue", 1))
+                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Artist>(projection);
