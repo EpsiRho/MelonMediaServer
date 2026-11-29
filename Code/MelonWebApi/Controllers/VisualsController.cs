@@ -102,7 +102,7 @@ namespace MelonWebApi.Controllers
             try { waveform = ComputeWaveform(track.Path, w); }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidDataException or FormatException)
             {
-                // Media Foundation can't decode every format (e.g. "byte stream type unsupported"); that isn't a server error.
+                // Unsupported or invalid source audio is a media error.
                 args.SendEvent("Waveform unavailable for this file", 415, Program.mWebApi);
                 return new ObjectResult("Waveform unavailable for this file format.") { StatusCode = 415 };
             }
@@ -112,7 +112,8 @@ namespace MelonWebApi.Controllers
 
         internal static float[] ComputeWaveform(string path, int w)
         {
-            using var reader = AudioFiles.OpenReader(path);
+            using var reader = AudioFiles.OpenVisualReader(path);
+            var samples = reader as ISampleProvider ?? reader.ToSampleProvider();
             // The reader yields interleaved 32-bit float samples.
             var sampleCount = reader.Length / sizeof(float);
             var samplesPerPixel = (int)Math.Max(reader.WaveFormat.Channels, sampleCount / w);
@@ -126,7 +127,7 @@ namespace MelonWebApi.Controllers
             while (i < w)
             {
                 int read = 0, n;
-                while (read < buffer.Length && (n = reader.Read(buffer, read, buffer.Length - read)) > 0) read += n;
+                while (read < buffer.Length && (n = samples.Read(buffer, read, buffer.Length - read)) > 0) read += n;
                 if (read == 0) break;
                 double sum = 0;
                 for (int k = 0; k < read; k++) sum += buffer[k] * buffer[k];

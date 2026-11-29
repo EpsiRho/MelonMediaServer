@@ -29,6 +29,23 @@ public static class AudioFiles
     /// <summary>A replacement for NAudio's AudioFileReader that also opens FLACs with oversized metadata.</summary>
     public static AudioReader OpenReader(string path) => new(path);
 
+    /// <summary>Opens a track for sequential analysis and reports its decoded PCM length.</summary>
+    public static WaveStream OpenVisualReader(string path)
+    {
+        if (OperatingSystem.IsWindows()) return OpenReader(path);
+        string extension = Path.GetExtension(path);
+        if (extension.Equals(".wav", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".aiff", StringComparison.OrdinalIgnoreCase))
+        {
+            try { return OpenReader(path); }
+            catch (DllNotFoundException)
+            {
+                // Some WAV encodings still make NAudio try the Windows ACM decoder.
+            }
+        }
+        return new FfmpegAudioReader(path);
+    }
+
     /// <summary>
     /// For a FLAC whose audio starts too far in, the metadata to put in front of the audio instead (STREAMINFO, SEEKTABLE,
     /// tags and cue sheet; never pictures or padding). Null when the file isn't such a FLAC.
