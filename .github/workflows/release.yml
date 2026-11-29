@@ -68,7 +68,14 @@ jobs:
           }
           Copy-Item LICENSE,NOTICE bundle
           Push-Location bundle
-          Compress-Archive -Path ($parts + 'LICENSE','NOTICE') -DestinationPath "../Melon-$rid.zip"
+          if ($rid -eq 'win-x64') {
+            Compress-Archive -Path ($parts + 'LICENSE','NOTICE') -DestinationPath "../Melon-$rid.zip"
+          } else {
+            # zip, not Compress-Archive: it keeps the execute bit dotnet publish set, so a plain unzip runs too.
+            # (MelonInstaller also restores it, for zips that lack it.)
+            zip -qr "../Melon-$rid.zip" @($parts + 'LICENSE','NOTICE')
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           Pop-Location
       - uses: actions/upload-artifact@v4
         with:
