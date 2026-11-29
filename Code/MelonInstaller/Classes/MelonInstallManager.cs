@@ -70,6 +70,7 @@ namespace MelonInstaller.Classes
             {
                 using (var progress = new ProgressLine(StringsManager.GetString("MelonExtracting")!))
                     ZipManager.ExtractZip(installTemp, installPath, new Progress<double>(progress.Report)).Wait();
+                SetLinuxExecutableBits();
                 Console.WriteLine($"[+] {StringsManager.GetString("MelonExtracted")} {installPath.Replace("\\", "/")}");
             }
             catch (Exception e)
@@ -96,6 +97,20 @@ namespace MelonInstaller.Classes
             else if (!LaunchArgs.ContainsKey("noLaunch"))
             {
                 LaunchController();
+            }
+        }
+
+        private static void SetLinuxExecutableBits()
+        {
+            if (!OperatingSystem.IsLinux()) return;
+
+            foreach (var relativePath in new[] { Path.Combine("CLI", "MelonCLI"), Path.Combine("Server", "MelonWebApi") })
+            {
+                var path = Path.Combine(installPath, relativePath);
+                if (!File.Exists(path)) continue;
+
+                var mode = File.GetUnixFileMode(path);
+                File.SetUnixFileMode(path, mode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
             }
         }
 
