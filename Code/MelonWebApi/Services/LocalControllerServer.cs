@@ -74,8 +74,9 @@ internal sealed class LocalControllerServer(ServerAdministration administration,
             {
                 var cause = ex is TargetInvocationException { InnerException: {} inner } ? inner : ex;
                 // Driver and certificate exceptions may include credentials or connection strings.
-                var message = cause is ArgumentException or InvalidOperationException or FileNotFoundException
-                    ? cause.Message : "Command failed. Check the server configuration and logs.";
+                bool expected = cause is ArgumentException or InvalidOperationException or FileNotFoundException;
+                if (!expected) Serilog.Log.Warning(cause, "Local controller command failed");
+                var message = expected ? cause.Message : "Command failed. Check the server configuration and logs.";
                 try { await writer.WriteLineAsync(JsonSerializer.Serialize(new { ok = false, error = message }, Json)); }
                 catch (IOException) { }
             }

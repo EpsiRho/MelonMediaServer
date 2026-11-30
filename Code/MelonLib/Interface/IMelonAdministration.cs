@@ -25,7 +25,14 @@ public record RankedTrack(string Name, long Plays);
 public record ListeningSummary(ListeningDay[] Days, RankedTrack[] TopTracks);
 public record PlaylistOwner(string Id, string Username);
 public record PluginInfo(string Name, string Authors, string Version, string Description, bool IsEnabled);
-public record ReleaseInfo(bool UpdateAvailable, string CurrentVersion, string LatestVersion, string ReleaseNotes);
+/// <param name="UpdateAvailable">A newer version on this branch, or any version on another branch.</param>
+/// <param name="LatestVersion">The release's tag, like "Beta-0.9.2.0".</param>
+/// <param name="Branch">The branch that was checked.</param>
+/// <param name="CurrentBranch">The branch this server is on.</param>
+/// <param name="Branches">Every branch with releases. Switching is offered only when there is more than one.</param>
+/// <param name="Downgrade">Switching to <paramref name="Branch"/> goes to a lower version number.</param>
+public record ReleaseInfo(bool UpdateAvailable, string CurrentVersion, string LatestVersion, string ReleaseNotes,
+    string Branch = "", string CurrentBranch = "", string[]? Branches = null, bool Downgrade = false);
 public record PluginField(string Key, string Label, string Type, object Value);
 public record PluginAction(string Key, string Label);
 public record PluginPage(PluginField[] Fields, PluginAction[] Actions);
@@ -221,8 +228,16 @@ public interface IMelonAdministration
     void SetVisualsCache(int megabytes, int maxConcurrentJobs);
     /// <summary>Deletes every cached visualization file. Returns the bytes freed.</summary>
     long ClearVisualsCache();
-    Task<ReleaseInfo> CheckForUpdates();
-    Task<bool> ApplyUpdate();
+    /// <summary>The newest release on <paramref name="branch"/>, or on this server's branch when null.</summary>
+    Task<ReleaseInfo> CheckForUpdates(string? branch = null);
+    /// <summary>
+    /// Starts updating to the newest release on <paramref name="branch"/> (this server's branch when null; another branch
+    /// switches to it). Returns as soon as the update has started, or false when already up to date. Follow it with
+    /// <see cref="GetUpdateStatus"/> and "update" messages; while the server is down, read <see cref="Melon.Models.UpdateProgress.Read"/>
+    /// from the data folder.
+    /// </summary>
+    Task<bool> ApplyUpdate(string? branch = null);
+    Melon.Models.UpdateProgress GetUpdateStatus();
     void PublishMessage(string topic, string message);
     void Restart();
     void Stop();

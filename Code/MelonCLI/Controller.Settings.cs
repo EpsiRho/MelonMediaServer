@@ -116,19 +116,39 @@ internal sealed partial class Controller
         page.Items.Add(Entry.Header(T("Updates")));
         page.Items.Add(Action("Check for updates", async () =>
         {
-            release = await Read<ReleaseInfo>(nameof(Admin.CheckForUpdates));
+            release = await Read<ReleaseInfo>(nameof(Admin.CheckForUpdates), new { branch = release?.Branch is { Length: > 0 } b ? b : status.Branch });
             Say(T(release.UpdateAvailable ? "Update available" : "Up to date") + "  ·  " + release.LatestVersion, release.UpdateAvailable ? Tone.Warn : Tone.Good);
         }));
+        // Branches come from the release tags; switching is only offered once there is more than one.
+        if (release?.Branches is { Length: > 1 } branches)
+            page.Items.Add(Setting("Branch", release.Branch, async () =>
+            {
+                var chosen = await Choose("Branch", branches, translate: false, current: release.Branch);
+                release = await Read<ReleaseInfo>(nameof(Admin.CheckForUpdates), new { branch = chosen });
+            }));
+        else page.Items.Add(new Entry(T("Branch"), () => Task.CompletedTask) { Value = status.Branch });
         page.Items.Add(Action("Latest changelog", async () =>
         {
             release ??= await Read<ReleaseInfo>(nameof(Admin.CheckForUpdates));
-            await ShowBlocks("Latest changelog", new Cards([new Card(T("Latest"), release.LatestVersion), new Card(T("Installed"), release.CurrentVersion)], 20),
+            await ShowBlocks("Latest changelog", new Cards([new Card(T("Latest"), release.LatestVersion), new Card(T("Installed"), $"{release.CurrentBranch}-{release.CurrentVersion}")], 20),
                 new Panel(T("Release notes"), new Para(release.ReleaseNotes)));
         }));
-        if (release?.UpdateAvailable == true) page.Items.Add(Action("Install update", async () =>
+        if (release?.UpdateAvailable == true && updating?.Active != true)
         {
-            await Confirm("Install update", release.LatestVersion); exit = await Read<bool>(nameof(Admin.ApplyUpdate));
-        }, Tone.Warn) with { Value = release.LatestVersion });
+            bool switching = !release.Branch.Equals(status.Branch, StringComparison.OrdinalIgnoreCase);
+            page.Items.Add(Action(switching ? "Switch branch" : "Install update", async () =>
+            {
+                await Confirm(switching ? "Switch branch" : "Install update", release.Downgrade
+                    ? T("This goes to a lower version number. Settings and data are kept, but a newer database may not open on the older version.") + "\n" + release.LatestVersion
+                    : release.LatestVersion);
+                if (await Read<bool>(nameof(Admin.ApplyUpdate), new { branch = release.Branch }))
+                {
+                    followingUpdate = true;
+                    Say(T("Update started. Melon restarts when it's done, and so does this window."), Tone.Info);
+                }
+                else Say(T("Up to date"));
+            }, Tone.Warn) with { Value = release.LatestVersion });
+        }
         page.Items.Add(Entry.Header(T("Server")));
         page.Items.Add(Action("Restart Melon", Restart));
         page.Items.Add(Action("Stop Melon", async () =>

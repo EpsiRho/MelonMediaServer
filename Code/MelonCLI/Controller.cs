@@ -20,12 +20,20 @@ internal sealed partial class Controller
     private ServerStatus? status;
     private ControllerSettings settings = null!;
     private bool deferSetup, runSetup, exit;
+    /// <summary>The update this controller is following, from the server or (while it's down) the status file.</summary>
+    private Melon.Models.UpdateProgress? updating;
+    /// <summary>An update was seen running during this session, so a "done" means this controller should restart into it.</summary>
+    private bool followingUpdate;
+    private string? lastDataDirectory;
+    private readonly Action stopUi;
+    /// <summary>Set when Melon was updated: Program starts the new MelonCLI in this terminal once this one has closed.</summary>
+    public bool Relaunch { get; private set; }
     private readonly string themeFile;
     private ThemeSettings theme;
 
-    public Controller(LocalControllerClient client, string? dataPath, ConsoleWindowManager window, CancellationToken token)
+    public Controller(LocalControllerClient client, string? dataPath, ConsoleWindowManager window, CancellationToken token, Action stopUi)
     {
-        this.client = client; this.dataPath = dataPath; this.token = token;
+        this.client = client; this.dataPath = dataPath; this.token = token; this.stopUi = stopUi;
         ui = new Terminal(window, token, T);
         themeFile = Path.Combine(dataPath ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MelonCLI", "theme");
         theme = ThemeSettings.Load(themeFile);
@@ -106,8 +114,25 @@ internal sealed partial class Controller
         }
     }
 
+    private Block UpdatePanel(Melon.Models.UpdateProgress u) =>
+        new Panel(T("Updating Melon"), new Meter(T(u.Message), u.Percent < 0 ? 0 : u.Percent / 100,
+            u.Percent < 0 ? $"{u.FromVersion} → {u.ToVersion}" : $"{u.Percent:0}%", Tone.Info), $"{u.FromVersion} → {u.ToVersion}");
+
+    /// <summary>The server's update status, or the status file while the server is down. Null for servers too old to say.</summary>
+    private async Task<Melon.Models.UpdateProgress?> ReadUpdate()
+    {
+        if (status != null)
+        {
+            try { return await Read<Melon.Models.UpdateProgress>(nameof(Admin.GetUpdateStatus)); }
+            catch (InvalidOperationException) { return null; } // "Unknown method." from an older server
+        }
+        var data = lastDataDirectory ?? dataPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Melon");
+        return Melon.Models.UpdateProgress.Read(data);
+    }
+
     private void UpdateHeader()
     {
+        if (updating?.Active == true) { ui.StatusText = T("Updating"); ui.StatusTone = Tone.Info; ui.StatusDetail = updating.ToVersion; return; }
         if (status == null) { ui.StatusText = T("Offline"); ui.StatusTone = Tone.Danger; ui.StatusDetail = ""; return; }
         ui.StatusDetail = $"v{status.Version} · {status.Branch}";
         if (!status.DatabaseConnected) { ui.StatusText = T("Database offline"); ui.StatusTone = Tone.Warn; }
@@ -131,6 +156,15 @@ internal sealed partial class Controller
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException) { status = null; }
         if (old != status?.RunId) { release = null; stats = null; }
+        if (status != null) lastDataDirectory = status.DataDirectory;
+        updating = await ReadUpdate();
+        if (updating?.Active == true) followingUpdate = true;
+        if (followingUpdate && status != null && updating?.Step == Melon.Models.UpdateProgress.Steps.Done)
+        {
+            // The new server is up; the files under this process are the new version now. Close and start them.
+            Relaunch = true;
+            stopUi();
+        }
         UpdateHeader();
         bool recovery = status?.DatabaseConnected == true && status.PendingConversions.Length > 0;
         bool setup = status != null && !deferSetup && (runSetup || status.SetupRequired);
@@ -138,7 +172,12 @@ internal sealed partial class Controller
         var screen = new Screen(T(recovery ? "Database recovery" : setup ? "Set up Melon" : intro ? NetworkText.IntroTitle : section)) { ActiveSection = T(section) };
         if (!recovery && !setup && !intro)
             foreach (var name in Sections) screen.Sections.Add(Local(T(name), () => section = name));
-        if (status == null)
+        if (status == null && updating?.Active == true)
+        {
+            // The server is down for the file swap; there's nothing to manage until the new version answers.
+            screen.Body.Add(UpdatePanel(updating));
+        }
+        else if (status == null)
         {
             screen.Body.Add(new Callout(T("Start Melon to manage your library, users and settings from here."), Tone.Danger, T("Melon is stopped or unavailable")));
             screen.Items.Add(Action("Start Melon", Start));
@@ -183,6 +222,9 @@ internal sealed partial class Controller
             screen.Body.Insert(0, new Callout(T("Some settings take effect after Melon restarts."), Tone.Warn, T("Restart required")));
             screen.Items.Insert(0, Action("Restart to apply settings", Restart, Tone.Warn));
         }
+        if (status != null && updating?.Active == true) screen.Body.Insert(0, UpdatePanel(updating));
+        else if (followingUpdate && updating?.Step == Melon.Models.UpdateProgress.Steps.Failed)
+            screen.Body.Insert(0, new Callout(updating.Error == null ? T(updating.Message) : T(updating.Message) + "\n" + updating.Error, Tone.Danger, T("Update failed")));
         screen.Notice = notice; screen.NoticeTone = noticeTone;
         return screen;
     }

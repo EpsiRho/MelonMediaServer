@@ -79,7 +79,8 @@ Continue? (y/N)</code></pre>
       <p>
         When there's no one to ask (the <code>-update</code> flow, or input is
         redirected), add <code>-force</code> to switch anyway. Server updates
-        never switch branches on their own.
+        only switch branches when you pick another branch in a controller (or pass
+        <code>branch</code> to <a href="/api/Updates.html#update-melon">update-melon</a>).
       </p>
 
       <h2 id="installing">Installing</h2>
@@ -113,11 +114,29 @@ Continue? (y/N)</code></pre>
 
       <h2 id="updates">Updates</h2>
       <p>
-        Whenever you ask Melon to update, it checks GitHub for the newest release
-        on its own branch. If that version number is higher, it launches
-        MelonInstaller and closes itself. On Windows the installer stages the new
-        bundle and swaps Server, Controller, CLI, and Installer together, then
-        restarts Melon.
+        When you update from MelonGUI, MelonCLI or the
+        <a href="/api/Updates.html#update-melon">update-melon</a> endpoint, the server does it itself:
+      </p>
+      <ol>
+        <li>It finds the newest release on its branch (or the branch you picked), downloads that platform's bundle, and checks its SHA-256 checksum.</li>
+        <li>It unpacks the bundle into a <code>.melon-update-*</code> folder next to the install and checks every installed part is there.</li>
+        <li>It stops a running library scan (what was read is saved) and the artwork fetch, then stops.</li>
+        <li>
+          The files are swapped by renaming: each old file moves into the stage's <code>previous</code> folder and the
+          new one takes its place. If anything fails, every file goes back. On Windows a script does this once the server
+          has exited; on Linux and macOS the server does it before it exits, since files can be replaced under a running
+          process.
+        </li>
+        <li>
+          The new version starts: the Windows service or the script on Windows, <code>systemctl restart</code> under
+          systemd, <code>launchctl kickstart</code> under launchd, or a detached relaunch otherwise.
+        </li>
+      </ol>
+      <p>
+        Each step is written to <code>update-status.json</code> in Melon's data folder. Controllers read it while the
+        server is down, and the new server marks the update done (or failed, if the old version came back) when it
+        starts. Open controllers don't need to close: a running exe can be renamed, so they keep running the old code
+        through the swap, then start the new exe and close once the new server answers.
       </p>
       <p>You can call for an update yourself with:</p>
       <pre><code class="language-bash">MelonInstaller -update -installPath &lt;installationDir&gt;</code></pre>

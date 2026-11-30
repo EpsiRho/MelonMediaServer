@@ -27,6 +27,23 @@ namespace Melon.LocalClasses
         public static bool Indexed { get; set; }
         private static int running;
         public static bool Scanning => Volatile.Read(ref running) != 0;
+        /// <summary>Set by <see cref="StopAndWait"/>: reading stops, and what was already read is still written.</summary>
+        private static CancellationTokenSource stopping = new();
+        public const string StoppedStatus = "Scan stopped";
+
+        /// <summary>
+        /// Stops a running scan and waits for it to finish writing. Files already read are saved; the delete pass and the
+        /// scanner version are skipped, so the next scan (even a quick one) picks up where this one left off.
+        /// </summary>
+        /// <returns>True when no scan is running any more.</returns>
+        public static bool StopAndWait(TimeSpan timeout)
+        {
+            if (!Scanning) return true;
+            stopping.Cancel();
+            var deadline = DateTime.UtcNow + timeout;
+            while (Scanning && DateTime.UtcNow < deadline) Thread.Sleep(100);
+            return !Scanning;
+        }
         /// <summary>Lyrics files by their path without extension, so "Song.lrc" goes with "Song.flac" only.</summary>
         private static ConcurrentDictionary<string, string> LyricFiles { get; set; }
         private static ConcurrentDictionary<string, List<Album>> albumsByName { get; set; }
@@ -157,6 +174,7 @@ namespace Melon.LocalClasses
         {
             if (Interlocked.CompareExchange(ref running, 1, 0) != 0)
                 return false;
+            stopping = new CancellationTokenSource();
             ServerAdministration.Instance.Messages.Publish("scan", "Library scan started.");
             _ = Task.Run(() =>
             {
@@ -166,7 +184,7 @@ namespace Melon.LocalClasses
                     // The scan rewrites artist documents from memory; let any artwork fetch finish its current artist first.
                     ArtworkService.Instance.CancelAndWait();
                     Scan(skip);
-                    finished = CurrentStatus != "Library folder unavailable";
+                    finished = CurrentStatus is not ("Library folder unavailable" or StoppedStatus);
                 }
                 catch (Exception error)
                 {
@@ -242,6 +260,8 @@ namespace Melon.LocalClasses
                 filesToProcess.AddRange(ScanFolder(path, skip));
             }
 
+            if (stopping.IsCancellationRequested) { Stopped(); return; }
+
             // Lyrics first, so a track in any chunk can find its .lrc whichever chunk the .lrc file would have fallen in.
             foreach (var lrc in filesToProcess.Where(IsLyricsFile))
             {
@@ -263,7 +283,7 @@ namespace Melon.LocalClasses
             var done = new ConcurrentQueue<string>();
             var readers = Task.WhenAll(queues.Select(q => Task.Run(() =>
                 Parallel.ForEach(Partitioner.Create(q.Files, EnumerablePartitionerOptions.NoBuffering),
-                                 new ParallelOptions { MaxDegreeOfParallelism = q.Parallelism },
+                                 new ParallelOptions { MaxDegreeOfParallelism = q.Parallelism, CancellationToken = stopping.Token },
                                  file => { ScanInTrack(file); done.Enqueue(file); }))));
             while (true)
             {
@@ -277,7 +297,14 @@ namespace Melon.LocalClasses
                     continue;
                 }
                 if (finished) break;
-                readers.Wait(250);
+                ((IAsyncResult)readers).AsyncWaitHandle.WaitOne(250); // doesn't throw when a stop cancels the readers
+            }
+            if (stopping.IsCancellationRequested)
+            {
+                // Everything read before the stop was committed above; the rest waits for the next scan.
+                try { readers.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
+                Stopped();
+                return;
             }
             readers.GetAwaiter().GetResult();
             CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
@@ -311,6 +338,20 @@ namespace Melon.LocalClasses
                                     new BsonDocument { { "_id", "scanner" }, { "Version", ScannerVersion }, { "LastScan", DateTime.UtcNow } },
                                     new ReplaceOptions { IsUpsert = true });
 
+            tracks = null;
+            albums = null;
+            albumsByName = null;
+            artists = null;
+            LyricFiles = null;
+            WalkTimes = new();
+            WalkSeen = new();
+        }
+
+        private static void Stopped()
+        {
+            CurrentStatus = StoppedStatus;
+            CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
+            CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
             tracks = null;
             albums = null;
             albumsByName = null;
