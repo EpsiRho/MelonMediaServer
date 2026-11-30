@@ -1,4 +1,4 @@
-using Melon.Models;
+﻿using Melon.Models;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -49,6 +49,12 @@ namespace Melon.LocalClasses
         private static ConcurrentDictionary<string, List<Album>> albumsByName { get; set; }
         /// <summary>Albums whose release type this scan guessed, so a later chunk can guess again with more tracks.</summary>
         private static HashSet<string> guessedThisScan = new();
+        /// <summary>
+        /// Tracks read this scan that have an album tag but no album artist tag. Their album artist is settled per folder
+        /// (see SettleUntaggedAlbums) so a mix or compilation isn't split into one album per track artist.
+        /// </summary>
+        private static ConcurrentDictionary<string, byte> untaggedAlbumArtist = new();
+        public const string VariousArtistsName = "Various Artists";
         private static IMongoDatabase newMelonDB { get; set; }
         private static IMongoCollection<Artist> artistsCollection { get; set; }
         private static IMongoCollection<Album> albumsCollection { get; set; }
@@ -229,6 +235,7 @@ namespace Melon.LocalClasses
             tracksCollection = newMelonDB.GetCollection<Track>("Tracks");
             LoadLibrary();
             guessedThisScan = new HashSet<string>();
+            untaggedAlbumArtist = new ConcurrentDictionary<string, byte>();
             // Failed files have no track, so every scan reads them again and logs them afresh; old entries would only
             // pile up (and keep listing files that have since been fixed).
             newMelonDB.GetCollection<FailedFile>("FailedFiles").DeleteMany(Builders<FailedFile>.Filter.Empty);
@@ -314,6 +321,11 @@ namespace Melon.LocalClasses
             var lyricsOnly = tracks.Values.Where(t => LyricFiles.TryGetValue(LyricsKey(t.Path), out var l) && t.LyricsPath != l)
                                           .Select(t => t.Path).ToList();
             if (lyricsOnly.Count > 0) CommitTracks(lyricsOnly);
+
+            // Albums with no album artist tag were settled with the tracks read so far; settle them again now every
+            // track is in, in case a chunk only had part of a folder. Albums left with no tracks are swept below.
+            var resettled = SettleUntaggedAlbums(untaggedAlbumArtist.Keys.ToList());
+            if (resettled.Count > 0) CommitTracks(resettled);
 
             // Delete any documents that should no longer exist
             CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
@@ -402,8 +414,9 @@ namespace Melon.LocalClasses
         /// <summary>
         /// Bumped when the scanner starts filling in fields differently. A library stored by an older version gets one
         /// full read even when a quick scan is asked for. 2: album artist / singles / numbering / release-type rules.
+        /// 3: albums with no album artist tag are grouped per folder (compilations and mixes stay whole).
         /// </summary>
-        public const int ScannerVersion = 2;
+        public const int ScannerVersion = 3;
 
         private static List<string> ScanFolder(string path, bool skip)
         {
@@ -475,6 +488,14 @@ namespace Melon.LocalClasses
                 string releaseType = fileMetadata.AdditionalFields.TryGetValue("RELEASETYPE", out var rt) && !string.IsNullOrWhiteSpace(rt)
                     ? ScannerInference.NormalizeReleaseType(rt)
                     : (noAlbum ? "single" : "");
+
+                // No album artist tag on an album: a compilation flag or release type makes it Various Artists. Otherwise it's
+                // settled later from the other tracks of the album in the same folder (SettleUntaggedAlbums).
+                bool noAlbumArtistTag = string.IsNullOrWhiteSpace(fileMetadata.AlbumArtist);
+                if (noAlbumArtistTag && !noAlbum && (IsCompilationTagged(fileMetadata) || releaseType == "compilation"))
+                    albumArtists = new List<string>() { VariousArtistsName };
+                else if (noAlbumArtistTag && !noAlbum) untaggedAlbumArtist[path] = 0;
+                else untaggedAlbumArtist.TryRemove(path, out _);
 
                 var album = NewAlbum(albumName, albumArtists, trackArtists);
                 album.TotalDiscs = numbers.DiscTotal;
@@ -587,6 +608,67 @@ namespace Melon.LocalClasses
             ServerURL = ""
         };
 
+        /// <summary>The compilation flag (iTunes "cpil", ID3 "TCMP", Vorbis "COMPILATION") set to 1 or true.</summary>
+        private static bool IsCompilationTagged(ATL.Track t)
+        {
+            foreach (var kv in t.AdditionalFields)
+            {
+                var key = kv.Key.ToUpperInvariant();
+                if (key is "COMPILATION" or "TCMP" or "CPIL" or "ITUNESCOMPILATION")
+                {
+                    var v = (kv.Value ?? "").Trim();
+                    if (v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Gives tracks with an album tag but no album artist tag one shared album artist per album name and folder: the
+        /// artist on at least 3 in 4 of those tracks, or Various Artists. Before this, each track went under its own artist,
+        /// so a DJ mix or compilation became many one-track albums. Only folders touched by `paths` are looked at; returns
+        /// the paths whose album changed, so the caller can commit them.
+        /// </summary>
+        private static List<string> SettleUntaggedAlbums(IEnumerable<string> paths)
+        {
+            static string FolderKey(ProtoTrack t) => $"{Path.GetDirectoryName(t.Path)}|{t.Album?.Name}";
+            var touched = new HashSet<string>();
+            foreach (var p in paths)
+                if (untaggedAlbumArtist.ContainsKey(p) && tracks.TryGetValue(p, out var t)) touched.Add(FolderKey(t));
+            var changed = new List<string>();
+            if (touched.Count == 0) return changed;
+
+            var groups = untaggedAlbumArtist.Keys.Select(p => tracks.TryGetValue(p, out var t) ? t : null)
+                                            .Where(t => t?.Album != null && touched.Contains(FolderKey(t)))
+                                            .GroupBy(FolderKey);
+            foreach (var group in groups)
+            {
+                var members = group.ToList();
+                var top = members.SelectMany(t => (t.TrackArtists ?? new()).Select(a => a.Name).Distinct())
+                                 .GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault();
+                string owner = top != null && top.Count() * 4 >= members.Count * 3 ? top.Key : VariousArtistsName;
+
+                foreach (var t in members)
+                {
+                    var current = t.Album.AlbumArtists ?? new List<DbLink>();
+                    if (current.Count == 1 && current[0].Name == owner) continue;
+                    // A fresh copy, so an album already stored and shared with other tracks isn't changed under them.
+                    var old = t.Album;
+                    var copy = NewAlbum(old.Name, new List<string>() { owner }, (old.ContributingArtists ?? new()).Select(a => a.Name).ToList());
+                    copy.TotalDiscs = old.TotalDiscs;
+                    copy.TotalTracks = old.TotalTracks;
+                    copy.Publisher = old.Publisher;
+                    copy.ReleaseStatus = old.ReleaseStatus;
+                    copy.ReleaseType = old.ReleaseType == "single" ? "" : old.ReleaseType; // "single" was the lone-track guess
+                    copy.ReleaseDate = old.ReleaseDate;
+                    copy.AlbumGenres = old.AlbumGenres;
+                    t.Album = copy;
+                    changed.Add(t.Path);
+                }
+            }
+            return changed;
+        }
+
         /// <summary>The key albums are matched by: name plus album artists, as "Name + Artist1,Artist2".</summary>
         private static string AlbumKey(Album a) => $"{a.Name} + {String.Join(",", (a.AlbumArtists ?? new List<DbLink>()).Select(x => x.Name))}";
 
@@ -615,6 +697,7 @@ namespace Melon.LocalClasses
         /// </summary>
         private static void CommitTracks(IEnumerable<string> paths)
         {
+            paths = paths.Concat(SettleUntaggedAlbums(paths)).Distinct().ToList();
             var keys = new HashSet<string>();
             foreach (var p in paths)
                 if (tracks.TryGetValue(p, out var t)) keys.Add(AlbumKey(t.Album));
