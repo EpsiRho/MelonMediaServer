@@ -211,6 +211,9 @@ namespace Melon.LocalClasses
             tracksCollection = newMelonDB.GetCollection<Track>("Tracks");
             LoadLibrary();
             guessedThisScan = new HashSet<string>();
+            // Failed files have no track, so every scan reads them again and logs them afresh; old entries would only
+            // pile up (and keep listing files that have since been fixed).
+            newMelonDB.GetCollection<FailedFile>("FailedFiles").DeleteMany(Builders<FailedFile>.Filter.Empty);
 
             // A library last scanned by an older scanner is read in full once, so the new rules (album artist, singles,
             // disc/track 1, release types) reach files that haven't changed. Quick scans skip unchanged files otherwise.
@@ -823,19 +826,11 @@ namespace Melon.LocalClasses
         private static List<string> SplitArtists(string artistsStr)
         {
             // TODO: Allow changing the list of delimiters
-            HashSet<string> artists = new HashSet<string>();
-            var aSplit = artistsStr.Split(StateManager.MelonSettings.ArtistSplitIndicators.ToArray(), StringSplitOptions.TrimEntries);
-            foreach (var a in aSplit)
-            {
-                string name = a;
-                if (name == "")
-                {
-                    name = StateManager.StringsManager.GetString("UnknownArtistStatus");
-                }
-                artists.Add(name);
-            }
-
-            return artists.ToList();
+            // Empty pieces are skipped: "A // B" splits on "/" into A, "", B, and the empty one is not an artist.
+            var artists = (artistsStr ?? "").Split(StateManager.MelonSettings.ArtistSplitIndicators.ToArray(), StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                                           .Distinct().ToList();
+            if (artists.Count == 0) artists.Add(StateManager.StringsManager.GetString("UnknownArtistStatus"));
+            return artists;
         }
         private static List<string> SplitGenres(string genresStr)
         {
