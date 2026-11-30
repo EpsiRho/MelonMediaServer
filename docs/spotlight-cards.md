@@ -39,7 +39,7 @@ The client shows a grid of whichever kind it asked for.
 
 ## On This Day: `GET api/discover/on-this-day`
 
-Params: `count` (applies to each list), optional `date` (defaults to today, UTC).
+Params: `count` (applies to each list), optional `date` (defaults to today in the server's timezone, so the card changes at the owner's midnight). Plays are matched by their date in the server's timezone; album release dates are matched as stored.
 
 Returns an object, not a list:
 

@@ -52,11 +52,28 @@ namespace MelonWebApi.Controllers
             return 0;
         }
 
-        private static BsonDocument SameDayExpr(string field, DateTime day) => new BsonDocument("$expr", new BsonDocument("$and", new BsonArray
+        // Matches documents whose `field` falls on day's month and day. With a timezone, Mongo reads the date in that zone.
+        private static BsonDocument SameDayExpr(string field, DateTime day, string timezone = null)
         {
-            new BsonDocument("$eq", new BsonArray { new BsonDocument("$month", "$" + field), day.Month }),
-            new BsonDocument("$eq", new BsonArray { new BsonDocument("$dayOfMonth", "$" + field), day.Day }),
-        }));
+            BsonValue Part() => timezone == null
+                ? (BsonValue)("$" + field)
+                : new BsonDocument { { "date", "$" + field }, { "timezone", timezone } };
+            return new BsonDocument("$expr", new BsonDocument("$and", new BsonArray
+            {
+                new BsonDocument("$eq", new BsonArray { new BsonDocument("$month", Part()), day.Month }),
+                new BsonDocument("$eq", new BsonArray { new BsonDocument("$dayOfMonth", Part()), day.Day }),
+            }));
+        }
+
+        // The server's timezone as an IANA id (what Mongo wants). Windows ids get converted; falls back to the current UTC offset.
+        private static string ServerTimezone()
+        {
+            var tz = TimeZoneInfo.Local;
+            if (tz.HasIanaId) return tz.Id;
+            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(tz.Id, out var iana)) return iana;
+            var offset = tz.GetUtcOffset(DateTime.Now);
+            return (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(@"hh\:mm");
+        }
 
         private static IEnumerable<T> PageOf<T>(IEnumerable<T> items, int page, int count) =>
             items.Skip(Math.Max(page, 0) * count).Take(count);
@@ -169,17 +186,19 @@ namespace MelonWebApi.Controllers
                 { "count", count }
             });
 
-            DateTime day = DateTime.UtcNow.Date;
+            // "Today" is the server's local date, so the card rolls over at the owner's midnight.
+            DateTime day = DateTime.Now.Date;
             if (!string.IsNullOrEmpty(date) && !DateTime.TryParse(date, out day))
             {
                 args.SendEvent("Invalid date", 400, Program.mWebApi);
                 return new ObjectResult("Invalid date") { StatusCode = 400 };
             }
-            var yearStart = new DateTime(day.Year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var yearStart = new DateTime(day.Year, 1, 1, 0, 0, 0, DateTimeKind.Local).ToUniversalTime();
             var db = Db();
 
             // Plays from earlier years on this month/day, most played first.
-            var statFilter = SameDayExpr("LogDate", day);
+            // Play times are real moments, so they're read in the server's timezone.
+            var statFilter = SameDayExpr("LogDate", day, ServerTimezone());
             statFilter.Add("UserId", curId);
             statFilter.Add("LogDate", new BsonDocument("$lt", yearStart));
             var plays = db.GetCollection<BsonDocument>("Stats").Find(statFilter).Project(new BsonDocument("TrackId", 1)).ToList();
@@ -195,6 +214,7 @@ namespace MelonWebApi.Controllers
             var played = trackIds.Where(tracks.ContainsKey).Select(x => Link(tracks[x])).ToList();
 
             // Albums released on this month/day in an earlier year. Year 1 is skipped since it means "no date".
+            // Release dates are plain calendar dates stored at midnight UTC, so they're matched as-is.
             var albumFilter = SameDayExpr("ReleaseDate", day);
             albumFilter.Add("ReleaseDate", new BsonDocument { { "$gt", new DateTime(2, 1, 1, 0, 0, 0, DateTimeKind.Utc) }, { "$lt", yearStart } });
             var albums = db.GetCollection<BsonDocument>("Albums").Find(albumFilter).Project(new BsonDocument { { "_id", 1 }, { "Name", 1 } }).ToList();
