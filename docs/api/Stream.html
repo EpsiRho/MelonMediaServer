@@ -72,6 +72,30 @@
             <td>Admin, User</td>
           </tr>
           <tr>
+            <td><code>/api/stream/resume-external</code></td>
+            <td>GET</td>
+            <td>Resume playback on an external device.</td>
+            <td>Admin, User</td>
+          </tr>
+          <tr>
+            <td><code>/api/stream/toggle-external</code></td>
+            <td>GET</td>
+            <td>Flip play/pause on an external device.</td>
+            <td>Admin, User</td>
+          </tr>
+          <tr>
+            <td><code>/api/stream/seek-external</code></td>
+            <td>GET</td>
+            <td>Move playback on an external device to a position.</td>
+            <td>Admin, User</td>
+          </tr>
+          <tr>
+            <td><code>/api/stream/state-external</code></td>
+            <td>GET</td>
+            <td>The last playback state an external device reported.</td>
+            <td>Admin, User</td>
+          </tr>
+          <tr>
             <td><code>/api/stream/skip-external</code></td>
             <td>GET</td>
             <td>Sends a skip request to an external device.</td>
@@ -114,6 +138,29 @@
       <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stream/connect"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
         </code></pre>
+      <hr />
+      <h3 id="socket-messages">Socket Messages</h3>
+      <p>Text messages on the <code>/api/stream/connect</code> socket. Both sides ignore messages they don't know.</p>
+      <p><strong>A device sends</strong>:</p>
+      <ul>
+        <li><code>SET DEVICE:&lt;name&gt;</code>: names this device so controllers can find it.</li>
+        <li><code>SET PUBLIC:true|false</code>: lets other users control it.</li>
+        <li><code>SET FEATURES:paused,seek</code>: the newer commands it handles. The server answers <code>FEATURES:&lt;list&gt;</code>.
+          Without it, a device only gets the original commands.</li>
+        <li><code>SET STATE:&lt;json&gt;</code>: its playback state, passed on to watching controllers as <code>DEVICE STATE:&lt;json&gt;</code>
+          and kept for <code>state-external</code>. Send it when something changes, and only while <code>WATCHERS</code> is above 0.</li>
+        <li><code>SET QUEUE:&lt;id&gt;</code>, <code>GET QUEUE</code>, <code>PONG</code>.</li>
+      </ul>
+      <p><strong>A device receives</strong>:</p>
+      <ul>
+        <li><code>PLAY QUEUE:&lt;id&gt;</code>, <code>SKIP</code>, <code>REWIND</code>, <code>VOLUME:&lt;0-100&gt;</code>, <code>PAUSE</code> (toggle).</li>
+        <li><code>SET PAUSED:true|false</code>: pause or play; does nothing if it's already in that state. Only with <code>paused</code>.</li>
+        <li><code>SEEK:&lt;ms&gt;</code>: jump to a position in the current track. Only with <code>seek</code>.</li>
+        <li><code>WATCHERS:&lt;count&gt;</code>: how many controllers are watching it.</li>
+        <li><code>UPDATE QUEUE</code>, <code>UPDATE CURRENT</code>, <code>PING</code>.</li>
+      </ul>
+      <p><strong>A controller sends</strong> <code>WATCH DEVICE:&lt;name&gt;</code> (answered with the latest <code>DEVICE STATE:</code>, or
+        <code>WATCH DENIED</code>) and <code>UNWATCH DEVICE</code>.</p>
       <hr />
       <h3 id="get-external-devices">Get External Devices</h3>
       <p>
@@ -173,7 +220,7 @@
         </code></pre>
       <hr />
       <h3 id="pause-on-external-device">Pause on External Device</h3>
-      <p>Sends a pause request to a specified external device.</p>
+      <p>Pauses an external device. Devices that announced <code>paused</code> (see <a href="#socket-messages">Socket Messages</a>) get <code>SET PAUSED:true</code>, which does nothing if they are already paused, so pressing pause twice is safe. Older devices only understand the toggle <code>PAUSE</code>, so they get that and the reply says it toggled.</p>
       <p><strong>Details</strong>:</p>
       <ul>
         <li>
@@ -185,17 +232,128 @@
       <p><strong>Parameters</strong>:</p>
       <ul>
         <li>
-          <strong>deviceName</strong> (string, required): The name of the
-          external device.
+          <strong>deviceName</strong> (string, required): The name of the external device.
+        </li>
+        <li>
+          <strong>paused</strong> (bool, optional): <code>true</code> (default) pauses, <code>false</code> resumes.
         </li>
       </ul>
       <p><strong>Responses</strong>:</p>
       <ul>
-        <li><strong>200 OK</strong>: Pause request sent successfully.</li>
+        <li><strong>200 OK</strong>: Request sent. For a device without <code>paused</code> the text ends "(toggled: ...)".</li>
         <li><strong>404 Not Found</strong>: If the device is not found.</li>
       </ul>
       <p><strong>Example Request</strong>:</p>
       <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stream/pause-external?deviceName=Speaker"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
+        </code></pre>
+      <hr />
+      <h3 id="resume-on-external-device">Resume on External Device</h3>
+      <p>Resumes playback; same rules as pause (<code>SET PAUSED:false</code>, or the toggle for older devices).</p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li>
+          <strong>Endpoint</strong>: <code>/api/stream/resume-external</code>
+        </li>
+        <li><strong>Method</strong>: <code>GET</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li>
+          <strong>deviceName</strong> (string, required): The name of the external device.
+        </li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: Request sent.</li>
+        <li><strong>404 Not Found</strong>: If the device is not found.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stream/resume-external?deviceName=Speaker"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
+        </code></pre>
+      <hr />
+      <h3 id="toggle-on-external-device">Toggle Play/Pause on External Device</h3>
+      <p>Sends <code>PAUSE</code>, which flips play/pause whatever the device is doing. This is what pause-external did before.</p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li>
+          <strong>Endpoint</strong>: <code>/api/stream/toggle-external</code>
+        </li>
+        <li><strong>Method</strong>: <code>GET</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li>
+          <strong>deviceName</strong> (string, required): The name of the external device.
+        </li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: Request sent.</li>
+        <li><strong>404 Not Found</strong>: If the device is not found.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stream/toggle-external?deviceName=Speaker"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
+        </code></pre>
+      <hr />
+      <h3 id="seek-on-external-device">Seek on External Device</h3>
+      <p>Moves the device to a position in the current track by sending <code>SEEK:&lt;ms&gt;</code>. Only devices that announced <code>seek</code> get it.</p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li>
+          <strong>Endpoint</strong>: <code>/api/stream/seek-external</code>
+        </li>
+        <li><strong>Method</strong>: <code>GET</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li>
+          <strong>deviceName</strong> (string, required): The name of the external device.
+        </li>
+        <li>
+          <strong>position</strong> (long, required): Milliseconds from the start of the current track.
+        </li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: Request sent.</li>
+        <li><strong>400 Bad Request</strong>: If the position is negative.</li>
+        <li><strong>404 Not Found</strong>: If the device is not found.</li>
+        <li><strong>409 Conflict</strong>: If the device didn't announce <code>seek</code>.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stream/seek-external?deviceName=Speaker&amp;position=90000"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
+        </code></pre>
+      <hr />
+      <h3 id="state-of-external-device">State of External Device</h3>
+      <p>What a device last reported with <code>SET STATE:</code>, for drawing a remote: the device's own JSON (what's playing, position, paused, and so on), when it arrived, its queue and the extra commands it supports. The server doesn't change the state; work out the live position from <code>stateUpdated</code>. For live updates, watch the device over the socket instead of polling this.</p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li>
+          <strong>Endpoint</strong>: <code>/api/stream/state-external</code>
+        </li>
+        <li><strong>Method</strong>: <code>GET</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li>
+          <strong>deviceName</strong> (string, required): The name of the external device.
+        </li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: JSON: <code>deviceName</code>, <code>currentQueue</code>, <code>state</code> (null until the device reports one), <code>stateUpdated</code> (UTC, or null), <code>features</code>.</li>
+        <li><strong>404 Not Found</strong>: If the device is not found.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stream/state-external?deviceName=Speaker"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
         </code></pre>
       <hr />

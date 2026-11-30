@@ -88,7 +88,8 @@ namespace Melon.Models
             Path = t.Path;
             ReleaseDate = t.ReleaseDate;
             TrackGenres = t.TrackGenres;
-            TrackArtists = t.TrackArtists.Select(x => new Artist() 
+            Chapters = t.Chapters; // without this, rescans wrote unchanged tracks back with no chapters
+            TrackArtists = (t.TrackArtists ?? new List<DbLink>()).Select(x => new Artist() 
             { 
                 _id = x._id, 
                 Name = x.Name,

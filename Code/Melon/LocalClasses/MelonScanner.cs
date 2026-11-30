@@ -27,7 +27,11 @@ namespace Melon.LocalClasses
         public static bool Indexed { get; set; }
         private static int running;
         public static bool Scanning => Volatile.Read(ref running) != 0;
-        private static List<string> LyricFiles { get; set; }
+        /// <summary>Lyrics files by their path without extension, so "Song.lrc" goes with "Song.flac" only.</summary>
+        private static ConcurrentDictionary<string, string> LyricFiles { get; set; }
+        private static ConcurrentDictionary<string, List<Album>> albumsByName { get; set; }
+        /// <summary>Albums whose release type this scan guessed, so a later chunk can guess again with more tracks.</summary>
+        private static HashSet<string> guessedThisScan = new();
         private static IMongoDatabase newMelonDB { get; set; }
         private static IMongoCollection<Artist> artistsCollection { get; set; }
         private static IMongoCollection<Album> albumsCollection { get; set; }
@@ -183,6 +187,13 @@ namespace Melon.LocalClasses
             return true;
         }
 
+        /// <summary>
+        /// Files read before each database write. The first chunk lands within seconds, so a new library starts showing
+        /// up while the rest is still being read; everything stays in memory until the scan ends so albums that span
+        /// chunks are still put together correctly (later chunks update the albums earlier ones created).
+        /// </summary>
+        public static int ChunkSize { get; set; } = 2000;
+
         private static void Scan(bool skip)
         {
             var roots = StateManager.MelonSettings.LibraryPaths.ToArray();
@@ -198,19 +209,22 @@ namespace Melon.LocalClasses
             artistsCollection = newMelonDB.GetCollection<Artist>("Artists");
             albumsCollection = newMelonDB.GetCollection<Album>("Albums");
             tracksCollection = newMelonDB.GetCollection<Track>("Tracks");
-            var DbTracks = tracksCollection.AsQueryable().ToList();
-            var DbAlbums = albumsCollection.AsQueryable().ToList();
-            var DbArtists = artistsCollection.AsQueryable().ToList();
-            tracks = new ConcurrentDictionary<string, ProtoTrack>(DbTracks.Select(x => KeyValuePair.Create(x.Path, new ProtoTrack(x))));
-            albums = new ConcurrentDictionary<string, Album>(DbAlbums.Select(x => KeyValuePair.Create($"{x.Name} + {String.Join(",", x.AlbumArtists.Select(x => x.Name))}", x)));
-            artists = new ConcurrentDictionary<string, Artist>(DbArtists.Select(x => KeyValuePair.Create($"{x.Name}", x)));
-            foreach (var track in tracks)
-            {
-                track.Value.Album = albums.Values.Where(x => x._id == track.Value.Album._id).FirstOrDefault();
-            }
+            LoadLibrary();
+            guessedThisScan = new HashSet<string>();
+            // Failed files have no track, so every scan reads them again and logs them afresh; old entries would only
+            // pile up (and keep listing files that have since been fixed).
+            newMelonDB.GetCollection<FailedFile>("FailedFiles").DeleteMany(Builders<FailedFile>.Filter.Empty);
+
+            // A library last scanned by an older scanner is read in full once, so the new rules (album artist, singles,
+            // disc/track 1, release types) reach files that haven't changed. Quick scans skip unchanged files otherwise.
+            var scannerState = newMelonDB.GetCollection<BsonDocument>("ScannerState");
+            int storedVersion = scannerState.Find(Builders<BsonDocument>.Filter.Eq("_id", "scanner")).FirstOrDefault()?.GetValue("Version", 0).ToInt32() ?? 0;
+            if (skip && storedVersion < ScannerVersion) skip = false;
 
             // Setup vars
-            LyricFiles = new List<string>();
+            LyricFiles = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            WalkTimes = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            WalkSeen = new HashSet<string>();
             ScannedFiles = 1; // Set to 1 to avoid divide by 0 errors
             FoundFiles = 1; // Set to 1 to avoid divide by 0 errors
             averageMilliseconds = 0;
@@ -219,44 +233,67 @@ namespace Melon.LocalClasses
 
             CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
             CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
-            CurrentStatus = StateManager.StringsManager.GetString("CheckDbVersioningStatus");
 
-            // Run through and get a count of how many files need scanning to display the proper number on the progressbar
-            CurrentStatus = StateManager.StringsManager.GetString("ScannerFinding");
-            foreach (var path in roots)
-            {
-                ScanFolderCounter(path);
-            }
-
-            // Collect files to process
+            // Collect files to process (one walk: it also counts what it finds for the progress bar)
             CurrentStatus = StateManager.StringsManager.GetString("ScannerFinding");
             List<string> filesToProcess = new List<string>();
             foreach (var path in roots)
             {
                 filesToProcess.AddRange(ScanFolder(path, skip));
             }
-            FoundFiles = filesToProcess.Count;
 
-            // Process files with limited concurrency
-            CurrentStatus = StateManager.StringsManager.GetString("ScannerScanning");
-            int maxDegreeOfParallelism = 15;
-            var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = maxDegreeOfParallelism };
-
-            Parallel.ForEach(filesToProcess, parallelOptions, file =>
+            // Lyrics first, so a track in any chunk can find its .lrc whichever chunk the .lrc file would have fallen in.
+            foreach (var lrc in filesToProcess.Where(IsLyricsFile))
             {
-                ScanInTrack(file);
-            });
+                LyricFiles[LyricsKey(lrc)] = lrc;
+            }
+            var audioFiles = filesToProcess.Where(f => !IsLyricsFile(f)).ToList();
+            FoundFiles = Math.Max(1, filesToProcess.Count);
+            ScannedFiles = filesToProcess.Count - audioFiles.Count;
 
-            // Fill out the database with the new tracks, creating artists and albums
+            // Indexes exist before the first write, so the library is searchable as soon as the first chunk lands.
+            IndexCollections();
+
+            // Each disk is read by its own workers, all disks at once: hard drives front to back with a few reads in
+            // flight, SSDs with many (see DiskLayout). Workers take the next file one at a time (NoBuffering), so the
+            // reads in flight stay next to each other on the platter instead of each worker owning a distant slice.
+            // Finished files are written to the database in batches while reading carries on.
+            CurrentStatus = StateManager.StringsManager.GetString("ScannerScanning");
+            var queues = DiskLayout.Plan(audioFiles);
+            var done = new ConcurrentQueue<string>();
+            var readers = Task.WhenAll(queues.Select(q => Task.Run(() =>
+                Parallel.ForEach(Partitioner.Create(q.Files, EnumerablePartitionerOptions.NoBuffering),
+                                 new ParallelOptions { MaxDegreeOfParallelism = q.Parallelism },
+                                 file => { ScanInTrack(file); done.Enqueue(file); }))));
+            while (true)
+            {
+                bool finished = readers.IsCompleted;
+                if (done.Count >= ChunkSize || (finished && !done.IsEmpty))
+                {
+                    var batch = new List<string>(ChunkSize);
+                    while (batch.Count < ChunkSize && done.TryDequeue(out var file)) batch.Add(NormalizePath(file));
+                    CommitTracks(batch);
+                    CurrentStatus = StateManager.StringsManager.GetString("ScannerScanning");
+                    continue;
+                }
+                if (finished) break;
+                readers.Wait(250);
+            }
+            readers.GetAwaiter().GetResult();
             CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
             CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
-            FillOutDB();
+
+            // Lyrics that changed for tracks whose audio didn't (skip mode leaves those tracks out of the chunks).
+            var lyricsOnly = tracks.Values.Where(t => LyricFiles.TryGetValue(LyricsKey(t.Path), out var l) && t.LyricsPath != l)
+                                          .Select(t => t.Path).ToList();
+            if (lyricsOnly.Count > 0) CommitTracks(lyricsOnly);
 
             // Delete any documents that should no longer exist
             CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
             CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
             CurrentStatus = StateManager.StringsManager.GetString("DeletionStepStatus");
             DeletePass();
+            SweepOrphans();
 
             // Update any collections with new track lists
             CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
@@ -270,74 +307,104 @@ namespace Melon.LocalClasses
             CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
             CurrentStatus = StateManager.StringsManager.GetString("CompletionStatus");
             IndexCollections();
+            scannerState.ReplaceOne(Builders<BsonDocument>.Filter.Eq("_id", "scanner"),
+                                    new BsonDocument { { "_id", "scanner" }, { "Version", ScannerVersion }, { "LastScan", DateTime.UtcNow } },
+                                    new ReplaceOptions { IsUpsert = true });
 
             tracks = null;
             albums = null;
+            albumsByName = null;
             artists = null;
             LyricFiles = null;
+            WalkTimes = new();
+            WalkSeen = new();
         }
 
-        private static void ScanFolderCounter(string path)
+        /// <summary>
+        /// Loads the current library into memory. Lookups are by dictionary (the old per-track scan over every album
+        /// was quadratic), and duplicate names already in the database no longer make the load throw.
+        /// </summary>
+        private static void LoadLibrary()
         {
-            CurrentFolder = path;
-            var folders = Directory.GetDirectories(path);
-            foreach (var folder in folders)
+            var dbAlbums = albumsCollection.AsQueryable().ToList();
+            var albumsById = dbAlbums.GroupBy(a => a._id).ToDictionary(g => g.Key, g => g.First());
+            albums = new ConcurrentDictionary<string, Album>(dbAlbums.GroupBy(AlbumKey).Select(g => KeyValuePair.Create(g.Key, g.First())));
+            albumsByName = new ConcurrentDictionary<string, List<Album>>(dbAlbums.GroupBy(a => a.Name ?? "").Select(g => KeyValuePair.Create(g.Key, g.ToList())));
+            artists = new ConcurrentDictionary<string, Artist>(artistsCollection.AsQueryable().ToList()
+                                                                .GroupBy(a => a.Name ?? "").Select(g => KeyValuePair.Create(g.Key, g.First())));
+
+            tracks = new ConcurrentDictionary<string, ProtoTrack>();
+            foreach (var t in tracksCollection.AsQueryable())
             {
-                ScanFolderCounter(folder);
+                if (string.IsNullOrEmpty(t.Path)) continue;
+                var proto = new ProtoTrack(t);
+                if (t.Album != null && t.Album._id != null && albumsById.TryGetValue(t.Album._id, out var album))
+                {
+                    proto.Album = album;
+                }
+                else
+                {
+                    // The track points at an album that is gone: rebuild a stand-in so the next commit can re-home it.
+                    proto.Album = NewAlbum(t.Album?.Name ?? StateManager.StringsManager.GetString("UnknownAlbumStatus"),
+                                           proto.TrackArtists.Take(1).Select(a => a.Name).ToList(), proto.TrackArtists.Select(a => a.Name).ToList());
+                }
+                tracks[NormalizePath(t.Path)] = proto;
             }
-            FoundFiles = FoundFiles + Directory.GetFiles(path).Count();
         }
+
+        /// <summary>Last-write times from the folder walk, so neither skip mode nor the read has to ask the disk again.</summary>
+        private static ConcurrentDictionary<string, DateTime> WalkTimes = new();
+
+        /// <summary>Every audio file the walk saw, skipped or not (normalized paths): the delete pass checks against it.</summary>
+        private static HashSet<string> WalkSeen = new();
+
+        /// <summary>
+        /// Bumped when the scanner starts filling in fields differently. A library stored by an older version gets one
+        /// full read even when a quick scan is asked for. 2: album artist / singles / numbering / release-type rules.
+        /// </summary>
+        public const int ScannerVersion = 2;
+
         private static List<string> ScanFolder(string path, bool skip)
         {
-            CurrentFolder = path;
             List<string> filesToProcess = new List<string>();
-            var folders = Directory.GetDirectories(path);
-            foreach (var folder in folders)
-            {
-                filesToProcess.AddRange(ScanFolder(folder, skip));
-            }
+            ScanFolder(new DirectoryInfo(path), skip, filesToProcess);
+            return filesToProcess;
+        }
 
-            var files = Directory.GetFiles(path);
-            foreach (var file in files)
+        private static void ScanFolder(DirectoryInfo dir, bool skip, List<string> filesToProcess)
+        {
+            CurrentFolder = dir.FullName;
+            // One listing per folder. The entries come with their times and attributes from the directory itself
+            // (NTFS index / getdents + stat batch), where File.GetLastWriteTimeUtc cost a metadata read per file.
+            var subfolders = new List<DirectoryInfo>();
+            foreach (var entry in dir.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true }))
             {
-                string normalizedPath = file.Replace("\\", "/");
-
-                if (IsAudioFile(file) || file.EndsWith(".lrc"))
+                if (entry is DirectoryInfo sub) { subfolders.Add(sub); continue; }
+                var file = entry.FullName;
+                if (IsAudioFile(file)) WalkSeen.Add(NormalizePath(file));
+                if (IsAudioFile(file) || IsLyricsFile(file))
                 {
-                    if (skip && tracks.ContainsKey(normalizedPath))
+                    var written = entry.LastWriteTimeUtc;
+                    if (skip && tracks.TryGetValue(NormalizePath(file), out var known))
                     {
-                        var fileLastWriteTime = File.GetLastWriteTimeUtc(file);
-                        var trackLastModified = tracks[normalizedPath].LastModified;
-                        if (fileLastWriteTime == trackLastModified)
-                        {
-                            //ScannedFiles++;
-                            continue;
-                        }
+                        // Mongo stores milliseconds; the file system has ticks. Compare at the precision that survives.
+                        if (Math.Abs((written - known.LastModified.ToUniversalTime()).TotalMilliseconds) < 1) continue;
                     }
+                    WalkTimes[file] = written;
                     filesToProcess.Add(file);
                 }
                 FoundFiles++;
             }
-
-            return filesToProcess;
+            // Linked folders are still followed, as Directory.GetDirectories did (.NET's own recursion would skip them).
+            foreach (var sub in subfolders.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                ScanFolder(sub, skip, filesToProcess);
+            }
         }
         private static void ScanInTrack(string file)
         {
             try
             {
-                //CurrentFile = file;
-
-                // Get the file name
-                var filename = Path.GetFileName(file);
-
-                // If this is a lyrics file, add it to the list and move on
-                if (filename.EndsWith(".lrc"))
-                {
-                    LyricFiles.Add(file);
-                    ScannedFiles++;
-                    return;
-                }
-
                 // Move on if the file is not an audio file
                 if (!IsAudioFile(file))
                 {
@@ -345,64 +412,52 @@ namespace Melon.LocalClasses
                     return;
                 }
 
-                // Get the file metadata, in chunks of 200000 bytes
                 ATL.Settings.FileBufferSize = 32768;
                 var fileMetadata = new ATL.Track(file);
                 // ATL reports missing numbers as 0 and can stop early on malformed tags; recover what we can.
                 var numbers = TagRepair.Resolve(fileMetadata, file);
+                string path = NormalizePath(file);
 
-                //CurrentStatus = StateManager.StringsManager.GetString("TagPreparationStatus");
+                string unknownArtist = StateManager.StringsManager.GetString("UnknownArtistStatus");
+                string title = ScannerInference.Title(fileMetadata.Title, file);
+                List<string> trackArtists = SplitArtists(fileMetadata.Artist ?? "");
+                // No album artist tag: the release belongs to the track's (first) artist, not "Unknown Artist".
+                List<string> albumArtists = string.IsNullOrWhiteSpace(fileMetadata.AlbumArtist)
+                    ? trackArtists.Take(1).ToList()
+                    : SplitArtists(fileMetadata.AlbumArtist);
+                if (albumArtists.Count == 0) albumArtists.Add(unknownArtist);
+                List<string> trackGenres = SplitGenres(fileMetadata.Genre ?? "");
 
-                // Get and Split the artists metadata tag
-                List<string> albumArtists = SplitArtists(fileMetadata.AlbumArtist);
-                List<string> trackArtists = SplitArtists(fileMetadata.Artist);
+                // No album tag: the track is its own single, named after the track.
+                bool noAlbum = string.IsNullOrWhiteSpace(fileMetadata.Album);
+                string albumName = noAlbum ? title : fileMetadata.Album.Trim();
+                string releaseType = fileMetadata.AdditionalFields.TryGetValue("RELEASETYPE", out var rt) && !string.IsNullOrWhiteSpace(rt)
+                    ? ScannerInference.NormalizeReleaseType(rt)
+                    : (noAlbum ? "single" : "");
 
-                // Split Genres
-                List<string> trackGenres = SplitGenres(fileMetadata.Genre);
+                var album = NewAlbum(albumName, albumArtists, trackArtists);
+                album.TotalDiscs = numbers.DiscTotal;
+                album.TotalTracks = numbers.TrackTotal;
+                album.Publisher = fileMetadata.Publisher ?? "";
+                album.ReleaseStatus = fileMetadata.AdditionalFields.TryGetValue("RELEASESTATUS", out var rs) ? rs : "";
+                album.ReleaseType = releaseType;
+                album.ReleaseDate = fileMetadata.Date ?? DateTime.MinValue;
+                album.AlbumGenres = trackGenres;
 
-                // Conform Genres
-                // https://github.com/EpsiRho/MelonMediaServer/issues/12
-
-                // If album name is nothing, set to "Unknown Album"
-                string albumName = string.IsNullOrEmpty(fileMetadata.Album) ? StateManager.StringsManager.GetString("UnknownAlbumStatus") : fileMetadata.Album;
-
-                // Create a new ProtoTrack object and fill it with the file metadata
                 var trackDoc = new ProtoTrack()
                 {
                     _id = ObjectId.GenerateNewId().ToString(),
-                    LastModified = File.GetLastWriteTime(fileMetadata.Path).ToUniversalTime(),
+                    LastModified = WalkTimes.TryGetValue(file, out var written) ? written : File.GetLastWriteTimeUtc(file),
                     DateAdded = DateTime.UtcNow,
-                    Name = fileMetadata.Title ?? StateManager.StringsManager.GetString("UnknownStatus"),
-                    Album = new Album()
-                    {
-                        _id = "",
-                        Name = albumName,
-                        DateAdded = DateTime.Now.ToUniversalTime(),
-                        Bio = "",
-                        TotalDiscs = numbers.DiscTotal,
-                        TotalTracks = numbers.TrackTotal,
-                        Publisher = fileMetadata.Publisher ?? "",
-                        ReleaseStatus = fileMetadata.AdditionalFields.TryGetValue("RELEASESTATUS", out var rs) ? rs : "",
-                        ReleaseType = fileMetadata.AdditionalFields.TryGetValue("RELEASETYPE", out var rt) ? rt : "",
-                        ReleaseDate = fileMetadata.Date ?? DateTime.MinValue,
-                        AlbumArtists = albumArtists.Select(x => new DbLink() { Name = x }).ToList(),
-                        AlbumArtPaths = new List<string>(),
-                        ContributingArtists = trackArtists.Select(x => new DbLink() { Name = x }).ToList(),
-                        AlbumGenres = trackGenres ?? new List<string>(),
-                        AlbumArtCount = 0,
-                        AlbumArtDefault = 0,
-                        PlayCounts = new List<UserStat>(),
-                        Ratings = new List<UserStat>(),
-                        SkipCounts = new List<UserStat>(),
-                        ServerURL = ""
-                    },
-                    Path = file.Replace("\\", "/"),
+                    Name = title,
+                    Album = album,
+                    Path = path,
                     Position = numbers.Track,
-                    Format = Path.GetExtension(fileMetadata.Path)?.TrimStart('.') ?? "",
-                    Bitrate = fileMetadata.Bitrate.ToString() ?? "",
-                    SampleRate = fileMetadata.SampleRate.ToString() ?? "",
+                    Format = Path.GetExtension(file)?.TrimStart('.').ToLowerInvariant() ?? "",
+                    Bitrate = fileMetadata.Bitrate.ToString(),
+                    SampleRate = fileMetadata.SampleRate.ToString(),
                     Channels = fileMetadata.ChannelsArrangement?.NbChannels.ToString() ?? "",
-                    BitsPerSample = fileMetadata.BitDepth.ToString() ?? "",
+                    BitsPerSample = fileMetadata.BitDepth.ToString(),
                     Disc = numbers.Disc,
                     MusicBrainzID = fileMetadata.AdditionalFields.TryGetValue("MUSICBRAINZ_RELEASETRACKID", out var mbId) ? mbId : "",
                     ISRC = fileMetadata.AdditionalFields.TryGetValue("ISRC", out var isrc) ? isrc : "",
@@ -410,11 +465,12 @@ namespace Melon.LocalClasses
                     Ratings = new List<UserStat>(),
                     PlayCounts = new List<UserStat>(),
                     SkipCounts = new List<UserStat>(),
-                    TrackArtCount = fileMetadata.EmbeddedPictures?.Count() ?? 0,
+                    // Counted from headers; ATL's EmbeddedPictures would read every picture off the disk again.
+                    TrackArtCount = PictureCount.TryCount(file) ?? fileMetadata.EmbeddedPictures?.Count ?? 0,
                     TrackArtDefault = 0,
-                    Duration = fileMetadata.DurationMs.ToString() ?? "",
-                    TrackArtists = trackArtists.Select(x => new Artist() { Name = x }).ToList(),
-                    TrackGenres = trackGenres ?? new List<string>(),
+                    Duration = fileMetadata.DurationMs.ToString(),
+                    TrackArtists = trackArtists.Select(x => new Artist(x)).ToList(),
+                    TrackGenres = trackGenres,
                     ReleaseDate = fileMetadata.Date ?? DateTime.MinValue,
                     LyricsPath = "",
                     nextTrack = "",
@@ -431,67 +487,21 @@ namespace Melon.LocalClasses
                     }).ToList() : new List<Chapter>()
                 };
 
-                // For each track artist, setup new artist doc
-                // Also, setup contributing artists for the track's album
-                foreach (var a in trackArtists)
+                // A file seen before keeps its id, stats, art choice, date added and lyrics. Its chapters come from the
+                // file when it has some; otherwise the stored ones stay (formats without chapter tags keep DB-only edits).
+                if (tracks.TryGetValue(path, out var existing))
                 {
-                    string name = string.IsNullOrEmpty(a) ? StateManager.StringsManager.GetString("UnknownArtistStatus") : a;
-                    trackDoc.TrackArtists.Add(new Artist(name));
-                    trackDoc.Album.ContributingArtists.Add(new DbLink()
-                    {
-                        Name = name
-                    });
+                    trackDoc._id = existing._id;
+                    trackDoc.Ratings = existing.Ratings ?? new List<UserStat>();
+                    trackDoc.PlayCounts = existing.PlayCounts ?? new List<UserStat>();
+                    trackDoc.SkipCounts = existing.SkipCounts ?? new List<UserStat>();
+                    trackDoc.TrackArtDefault = existing.TrackArtDefault;
+                    trackDoc.nextTrack = existing.nextTrack;
+                    trackDoc.LyricsPath = existing.LyricsPath ?? "";
+                    if (existing.DateAdded > DateTime.MinValue) trackDoc.DateAdded = existing.DateAdded;
+                    if (trackDoc.Chapters.Count == 0 && existing.Chapters != null) trackDoc.Chapters = existing.Chapters;
                 }
-
-                // For each album artist, add to track's album document
-                foreach (var a in albumArtists)
-                {
-                    string name = string.IsNullOrEmpty(a) ? StateManager.StringsManager.GetString("UnknownArtistStatus") : a;
-                    trackDoc.Album.AlbumArtists.Add(new DbLink()
-                    {
-                        Name = name
-                    });
-                }
-
-                // Check if the track exists already, if it does then update it, otherwise insert the new track.
-                if (tracks.ContainsKey(trackDoc.Path))
-                {
-                    trackDoc._id = tracks[trackDoc.Path]._id;
-                    trackDoc.Album = new Album()
-                    {
-                        _id = "",
-                        Name = albumName,
-                        DateAdded = DateTime.Now.ToUniversalTime(),
-                        Bio = "",
-                        TotalDiscs = fileMetadata.DiscTotal ?? 1,
-                        TotalTracks = fileMetadata.TrackTotal ?? 0,
-                        Publisher = fileMetadata.Publisher ?? "",
-                        ReleaseStatus = fileMetadata.AdditionalFields.TryGetValue("RELEASESTATUS", out var nrs) ? nrs : "",
-                        ReleaseType = fileMetadata.AdditionalFields.TryGetValue("RELEASETYPE", out var nrt) ? nrt : "",
-                        ReleaseDate = fileMetadata.Date ?? DateTime.MinValue,
-                        AlbumArtists = albumArtists.Select(x => new DbLink() { Name = x }).ToList(),
-                        AlbumArtPaths = new List<string>(),
-                        ContributingArtists = trackArtists.Select(x => new DbLink() { Name = x }).ToList(),
-                        AlbumGenres = trackGenres ?? new List<string>(),
-                        AlbumArtCount = 0,
-                        AlbumArtDefault = 0,
-                        PlayCounts = new List<UserStat>(),
-                        Ratings = new List<UserStat>(),
-                        SkipCounts = new List<UserStat>(),
-                        ServerURL = ""
-                    };
-                    trackDoc.Ratings = tracks[trackDoc.Path].Ratings;
-                    trackDoc.PlayCounts = tracks[trackDoc.Path].PlayCounts;
-                    trackDoc.SkipCounts = tracks[trackDoc.Path].SkipCounts;
-                    trackDoc.TrackArtDefault = tracks[trackDoc.Path].TrackArtDefault;
-                    trackDoc.nextTrack = tracks[trackDoc.Path].nextTrack;
-                    trackDoc.Chapters = tracks[trackDoc.Path].Chapters;
-                    tracks[trackDoc.Path] = trackDoc;
-                }
-                else
-                {
-                    tracks.TryAdd(trackDoc.Path, trackDoc);
-                }
+                tracks[path] = trackDoc;
             }
             catch (Exception e)
             {
@@ -509,342 +519,194 @@ namespace Melon.LocalClasses
                 FailedCollection.InsertOne(failed);
             }
 
-            // Track added successfully, so update metrics and remove the thread from the tracker
             ScannedFiles++;
-            //threads.TryRemove(file, out _);
-            return;
         }
-        private static void FillOutDB()
+
+        private static Album NewAlbum(string name, List<string> albumArtists, List<string> contributingArtists) => new Album()
         {
-            List<Track> dbTracks = new List<Track>();
-            List<Album> dbAlbums = new List<Album>();
-            List<Artist> dbArtists = new List<Artist>();
+            _id = "",
+            Name = name,
+            DateAdded = DateTime.UtcNow,
+            Bio = "",
+            TotalDiscs = 1,
+            TotalTracks = 0,
+            Publisher = "",
+            ReleaseStatus = "",
+            ReleaseType = "",
+            ReleaseDate = DateTime.MinValue,
+            AlbumArtists = albumArtists.Distinct().Select(x => new DbLink() { Name = x }).ToList(),
+            AlbumArtPaths = new List<string>(),
+            ContributingArtists = contributingArtists.Distinct().Select(x => new DbLink() { Name = x }).ToList(),
+            AlbumGenres = new List<string>(),
+            AlbumArtCount = 0,
+            AlbumArtDefault = 0,
+            PlayCounts = new List<UserStat>(),
+            Ratings = new List<UserStat>(),
+            SkipCounts = new List<UserStat>(),
+            ServerURL = ""
+        };
 
-            // Get Albums from found tracks (and old tracks, if applicable)
-            var tempAlbums = tracks.Values.Select(t => t.Album).DistinctBy(a => $"{a.Name} && {String.Join(";", a.AlbumArtists.Select(x => x.Name))}").ToList();
-            
-            // Start creating albums
-            ScannedFiles = 1;
-            FoundFiles = albums.Count;
+        /// <summary>The key albums are matched by: name plus album artists, as "Name + Artist1,Artist2".</summary>
+        private static string AlbumKey(Album a) => $"{a.Name} + {String.Join(",", (a.AlbumArtists ?? new List<DbLink>()).Select(x => x.Name))}";
+
+        private static Artist GetOrAddArtist(string name, Dictionary<string, Artist> touched)
+        {
+            var artist = artists.GetOrAdd(name, n => new Artist(n, ObjectId.GenerateNewId().ToString())
+            {
+                Genres = new List<string>(),
+                ConnectedArtists = new List<DbLink>(),
+                ArtistBannerPaths = new List<string>(),
+                ArtistPfpPaths = new List<string>(),
+                PlayCounts = new List<UserStat>(),
+                SkipCounts = new List<UserStat>(),
+                Ratings = new List<UserStat>(),
+                ServerURL = ""
+            });
+            artist.Genres ??= new List<string>();
+            artist.ConnectedArtists ??= new List<DbLink>();
+            touched[name] = artist;
+            return artist;
+        }
+
+        /// <summary>
+        /// Builds the album and artist documents for the given tracks (and every other track on the same albums, so an
+        /// album split across chunks still comes out whole) and writes them. Only touched documents are written.
+        /// </summary>
+        private static void CommitTracks(IEnumerable<string> paths)
+        {
+            var keys = new HashSet<string>();
+            foreach (var p in paths)
+                if (tracks.TryGetValue(p, out var t)) keys.Add(AlbumKey(t.Album));
+            if (keys.Count == 0) return;
+
+            var groups = tracks.Values.Where(t => keys.Contains(AlbumKey(t.Album))).GroupBy(t => AlbumKey(t.Album)).ToList();
+            var touchedArtists = new Dictionary<string, Artist>();
+            var dbAlbums = new List<Album>();
+            var dbTracks = new List<Track>();
+
             CurrentStatus = StateManager.StringsManager.GetString("CreateAlbumsStatus");
-            foreach (var album in tempAlbums)
+            foreach (var group in groups)
             {
-                // Get the first album artist name and use it to find tracks from this album/artist
-                string artistName = album.AlbumArtists.Select(x => x.Name).FirstOrDefault();
-                var sTracks = tracks.Values.Where(t => t.Album.Name == album.Name && t.Album.AlbumArtists.Select(a => a.Name).Contains(artistName)).ToList();
-                sTracks = sTracks.OrderBy(x => x.Disc).ThenBy(x => x.Position).ToList();
+                var sTracks = group.OrderBy(x => x.Disc).ThenBy(x => x.Position).ThenBy(x => x.Name).ToList();
+                var proto = sTracks[0].Album;
 
-                // Get the album artists and contributing artists
-                var aArtists = sTracks.SelectMany(t => t.Album.AlbumArtists).DistinctBy(a => a.Name).Select(x => new DbLink()
-                {
-                    _id = artists.Values.FirstOrDefault(y => y.Name == x.Name) != null ? artists.Values.FirstOrDefault(y => y.Name == x.Name)._id : ObjectId.GenerateNewId().ToString(),
-                    Name = x.Name
-                }).ToList();
-                var cArtists = sTracks.SelectMany(t => t.Album.ContributingArtists).DistinctBy(a => a.Name).Select(x => new DbLink()
-                {
-                    _id = artists.Values.FirstOrDefault(y => y.Name == x.Name) != null ? artists.Values.FirstOrDefault(y => y.Name == x.Name)._id : ObjectId.GenerateNewId().ToString(),
-                    Name = x.Name
-                }).ToList();
+                var albumArtistNames = proto.AlbumArtists.Select(a => a.Name).Distinct().ToList();
+                var aArtists = albumArtistNames.Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
+                var cArtists = sTracks.SelectMany(t => t.TrackArtists.Select(a => a.Name)).Concat(sTracks.SelectMany(t => t.Album.ContributingArtists.Select(a => a.Name)))
+                                      .Distinct().Where(n => !albumArtistNames.Contains(n))
+                                      .Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
 
-                // Remove duplicates
-                cArtists = cArtists.Where(x => !aArtists.Select(y => y.Name).Contains(x.Name)).ToList();
-
-                foreach(var artist in aArtists)
+                // Same key, or (for albums stored before) the same name sharing an album artist.
+                if (!albums.TryGetValue(group.Key, out var found) && albumsByName.TryGetValue(proto.Name ?? "", out var sameName))
                 {
-                    if (!artists.ContainsKey(artist.Name))
+                    lock (sameName)
                     {
-                        artists.TryAdd(artist.Name, new Artist(artist.Name, artist._id));
-                    }
-                    else
-                    {
-                        aArtists[aArtists.IndexOf(artist)]._id = artists[artist.Name]._id;
-                    }
-                }
-                foreach (var artist in cArtists)
-                {
-                    if (!artists.ContainsKey(artist.Name))
-                    {
-                        artists.TryAdd(artist.Name, new Artist(artist.Name, artist._id));
-                    }
-                    else
-                    {
-                        cArtists[cArtists.IndexOf(artist)]._id = artists[artist.Name]._id;
+                        found = sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Any(y => albumArtistNames.Contains(y.Name)));
+                        // Older scans filed albums with no album artist tag under "Unknown Artist"; they now go under the
+                        // track artist. Take the old album over (its id, plays and ratings) instead of starting a new one.
+                        var unknown = StateManager.StringsManager.GetString("UnknownArtistStatus");
+                        found ??= sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Count > 0
+                                                                && x.AlbumArtists.All(y => y.Name == unknown)
+                                                                && !albumArtistNames.Contains(unknown));
                     }
                 }
 
-                // Check if the album exists, if it does, update it, otherwise create a new album
-                var foundAlbum = albums.Values.FirstOrDefault(x => x.Name == album.Name && x.AlbumArtists.Select(x => x.Name).Contains(artistName));
-                if(album.Name == "Alive")
+                var album = found ?? NewAlbum(proto.Name, albumArtistNames, new List<string>());
+                if (found == null)
                 {
-                    Debug.WriteLine("What");
-                }
-                if (foundAlbum == null)
-                {
-                    var a = new Album()
-                    {
-                        _id = ObjectId.GenerateNewId().ToString(),
-                        Name = album.Name,
-                        DateAdded = DateTime.Now.ToUniversalTime(),
-                        Bio = "",
-                        TotalDiscs = album.TotalDiscs,
-                        TotalTracks = sTracks.Count,
-                        Publisher = album.Publisher,
-                        ReleaseStatus = album.ReleaseStatus,
-                        ReleaseType = album.ReleaseType,
-                        ReleaseDate = album.ReleaseDate,
-                        AlbumArtists = aArtists,
-                        AlbumArtPaths = new List<string>(),
-                        ContributingArtists = cArtists,
-                        AlbumGenres = sTracks.SelectMany(t => t.TrackGenres).Distinct().ToList(),
-                        AlbumArtCount = 0,
-                        AlbumArtDefault = 0,
-                        PlayCounts = new List<UserStat>(),
-                        Ratings = new List<UserStat>(),
-                        SkipCounts = new List<UserStat>(),
-                        ServerURL = ""
-                    };
-                    dbAlbums.Add(a);
+                    album._id = ObjectId.GenerateNewId().ToString();
+                    albumsByName.GetOrAdd(album.Name ?? "", _ => new List<Album>()).Add(album);
                 }
                 else
                 {
-                    var a = new Album()
-                    {
-                        _id = foundAlbum._id,
-                        Name = foundAlbum.Name,
-                        DateAdded = DateTime.Now.ToUniversalTime(),
-                        Bio = foundAlbum.Bio,
-                        TotalDiscs = album.TotalDiscs,
-                        TotalTracks = sTracks.Count,
-                        Publisher = album.Publisher,
-                        ReleaseStatus = album.ReleaseStatus,
-                        ReleaseType = album.ReleaseType,
-                        ReleaseDate = album.ReleaseDate,
-                        AlbumArtists = aArtists,
-                        AlbumArtPaths = foundAlbum.AlbumArtPaths,
-                        ContributingArtists = cArtists,
-                        AlbumGenres = sTracks.SelectMany(t => t.TrackGenres).Distinct().ToList(),
-                        AlbumArtCount = foundAlbum.AlbumArtCount,
-                        AlbumArtDefault = foundAlbum.AlbumArtDefault,
-                        PlayCounts = foundAlbum.PlayCounts,
-                        Ratings = foundAlbum.Ratings,
-                        SkipCounts = foundAlbum.SkipCounts,
-                        ServerURL = ""
-                    };
-                    dbAlbums.Add(a);
+                    // Re-keyed if its artists changed, so the next lookup finds it under the new key.
+                    albums.TryRemove(AlbumKey(found), out _);
                 }
 
-                // Add artists to temp artist array for later.
-                dbArtists.AddRange(aArtists.Select(x => new Artist()
-                {
-                    _id = x._id,
-                    Name = x.Name,
-                    Bio = "",
-                    Ratings = new List<UserStat>(),
-                    DateAdded = DateTime.Now.ToUniversalTime(),
-                    Genres = new List<string>(),
-                    ConnectedArtists = cArtists,
-                    ArtistBannerArtCount = 0,
-                    ArtistPfpArtCount = 0,
-                    ArtistBannerArtDefault = 0,
-                    ArtistPfpDefault = 0,
-                    ArtistBannerPaths = new List<string>(),
-                    ArtistPfpPaths = new List<string>(),
-                    PlayCounts = new List<UserStat>(),
-                    SkipCounts = new List<UserStat>(),
-                    ServerURL = ""
-                }));
-                dbArtists.AddRange(cArtists.Select(x => new Artist()
-                {
-                    _id = x._id,
-                    Name = x.Name,
-                    Bio = "",
-                    Ratings = new List<UserStat>(),
-                    DateAdded = DateTime.Now.ToUniversalTime(),
-                    Genres = new List<string>(),
-                    ConnectedArtists = aArtists,
-                    ArtistBannerArtCount = 0,
-                    ArtistPfpArtCount = 0,
-                    ArtistBannerArtDefault = 0,
-                    ArtistPfpDefault = 0,
-                    ArtistBannerPaths = new List<string>(),
-                    ArtistPfpPaths = new List<string>(),
-                    PlayCounts = new List<UserStat>(),
-                    SkipCounts = new List<UserStat>(),
-                    ServerURL = ""
-                }));
-                ScannedFiles++;
-            }
+                // Tracks read from their files this scan carry their own Album object; unchanged ones share the stored one.
+                var fresh = sTracks.Where(t => !ReferenceEquals(t.Album, found)).ToList();
+                string taggedType = fresh.Select(t => t.Album.ReleaseType).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r) && r != "single") ?? "";
+                bool allSingles = fresh.Count > 0 && fresh.All(t => t.Album.ReleaseType == "single");
+                var length = TimeSpan.FromMilliseconds(sTracks.Sum(t => double.TryParse(t.Duration, out var ms) ? ms : 0));
+                var inferred = ScannerInference.ReleaseType(proto.Name, albumArtistNames, sTracks.Count, length);
+                // The stored type stands (it came from tags, or from api/update/album, which writes the tags too) unless
+                // it was this scan's own guess from an earlier chunk, or a size guess for an album that has since grown.
+                string stored = ScannerInference.NormalizeReleaseType(found?.ReleaseType); // older scans kept the raw tag
+                bool storedIsStale = found != null && (guessedThisScan.Contains(found._id)
+                                     || (found.TotalTracks != sTracks.Count && stored is "single" or "ep" or "album"));
+                if (storedIsStale || string.IsNullOrWhiteSpace(stored)) stored = "";
 
-            // Check if tempAlbums exist already, update if they do, add new if they don't.
-            for (int i = 0; i < dbAlbums.Count; i++)
-            {
-                string n = $"{dbAlbums[i].Name} + {String.Join(",", dbAlbums[i].AlbumArtists.Select(x => x.Name))}";
-                bool check = albums.ContainsKey(n);
-                if (check)
-                {
-                    albums[n].AlbumArtists = dbAlbums[i].AlbumArtists;
-                    albums[n].AlbumGenres = dbAlbums[i].AlbumGenres;
-                    albums[n].AlbumGenres = dbAlbums[i].AlbumGenres;
-                    albums[n].ContributingArtists = dbAlbums[i].ContributingArtists;
-                    albums[n].Publisher = dbAlbums[i].Publisher;
-                    albums[n].ReleaseStatus = dbAlbums[i].ReleaseStatus;
-                    albums[n].ReleaseType = dbAlbums[i].ReleaseType;
-                    albums[n].TotalDiscs = dbAlbums[i].TotalDiscs;
-                    albums[n].TotalTracks = dbAlbums[i].TotalTracks;
-                    albums[n].ReleaseDate = dbAlbums[i].ReleaseDate;
-                }
+                album.Name = proto.Name;
+                album.AlbumArtists = aArtists;
+                album.ContributingArtists = cArtists;
+                album.TotalDiscs = Math.Max(1, sTracks.Max(t => Math.Max(t.Disc, t.Album.TotalDiscs)));
+                album.TotalTracks = sTracks.Count;
+                album.Publisher = sTracks.Select(t => t.Album.Publisher).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
+                album.ReleaseStatus = sTracks.Select(t => t.Album.ReleaseStatus).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
+                // A type from the tags always wins, then the stored one. Untagged: a "single" guessed for a lone untagged
+                // track only holds if no other track joined it under the same name; otherwise the name and size decide.
+                if (taggedType != "") album.ReleaseType = taggedType;
+                else if (stored != "") album.ReleaseType = stored;
                 else
                 {
-                    albums.TryAdd($"{dbAlbums[i].Name} + {String.Join(",", dbAlbums[i].AlbumArtists.Select(x => x.Name))}", dbAlbums[i]);
+                    album.ReleaseType = allSingles && sTracks.Count == 1 ? "single" : inferred;
+                    guessedThisScan.Add(album._id);
                 }
-                ScannedFiles++;
-            }
+                album.ReleaseDate = sTracks.Select(t => t.Album.ReleaseDate).Where(d => d > DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Min();
+                album.AlbumGenres = sTracks.SelectMany(t => t.TrackGenres ?? new List<string>()).Distinct().ToList();
+                album.AlbumArtPaths ??= new List<string>();
+                album.PlayCounts ??= new List<UserStat>();
+                album.Ratings ??= new List<UserStat>();
+                album.SkipCounts ??= new List<UserStat>();
+                albums[AlbumKey(album)] = album;
+                dbAlbums.Add(album);
 
-            // Get distinct artists
-            dbArtists = dbArtists.DistinctBy(x => x.Name).ToList();
-
-            // Start creating artists
-            ScannedFiles = 1;
-            FoundFiles = dbArtists.Count;
-            CurrentStatus = StateManager.StringsManager.GetString("CreateArtistsStatus");
-            for (int i = 0; i < dbArtists.Count(); i++)
-            {
-                // Set artist info
-                dbArtists[i].Genres = tracks.Values.Where(x => x.TrackArtists.Select(a => a.Name).Contains(dbArtists[i].Name)).SelectMany(x => x.TrackGenres).Distinct().ToList();
-                // Try to add the artist, if you can't then update the artist
-                bool check = artists.TryAdd($"{dbArtists[i].Name}", dbArtists[i]);
-                if (!check)
+                // Artists: genres from their tracks here, connected to everyone else on the album.
+                var everyone = aArtists.Concat(cArtists).ToList();
+                foreach (var link in everyone)
                 {
-                    artists[$"{dbArtists[i].Name}"].Genres.AddRange(dbArtists[i].Genres);
-                    artists[$"{dbArtists[i].Name}"].ConnectedArtists.AddRange(dbArtists[i].ConnectedArtists);
-                    artists[$"{dbArtists[i].Name}"].Genres = artists[$"{dbArtists[i].Name}"].Genres.DistinctBy(x => x).ToList();
-                    artists[$"{dbArtists[i].Name}"].ConnectedArtists = artists[$"{dbArtists[i].Name}"].ConnectedArtists.DistinctBy(x => x._id).ToList();
+                    var artist = touchedArtists[link.Name];
+                    var genres = sTracks.Where(t => t.TrackArtists.Any(a => a.Name == link.Name) || albumArtistNames.Contains(link.Name))
+                                        .SelectMany(t => t.TrackGenres ?? new List<string>());
+                    artist.Genres = artist.Genres.Concat(genres).Distinct().ToList();
+                    artist.ConnectedArtists = artist.ConnectedArtists.Concat(everyone.Where(o => o.Name != link.Name)).DistinctBy(x => x._id).ToList();
                 }
-                ScannedFiles++;
-            }
 
-            // Update tracks with the proper album and artist ids
-            ScannedFiles = 1;
-            FoundFiles = tracks.Count;
-            CurrentStatus = StateManager.StringsManager.GetString("UpdateTracksStatus");
-            foreach (var track in tracks.Values)
-            {
-                Track t = new Track(track);
-                //TODO
-                var album = dbAlbums.FirstOrDefault(x => x.Name == t.Album.Name && x.AlbumArtists.Any(y => t.TrackArtists.Select(z => z.Name).Contains(y.Name)));
-                if (album == null)
+                foreach (var track in sTracks)
                 {
-                    album = dbAlbums.FirstOrDefault(x => x.Name == t.Album.Name);
-                    if (album == null)
-                    {
-                        if(t.Album.Name != "")
-                        {
-                            album = new Album() { Name = t.Album.Name, _id = ObjectId.GenerateNewId().ToString() };
-                            dbAlbums.Add(album);
-                        }
-                        album = dbAlbums.FirstOrDefault(x => x.Name == "Ukwn");
-                        if (album == null)
-                        {
-                            album = new Album() { Name = "Ukwn", _id = ObjectId.GenerateNewId().ToString() };
-                            dbAlbums.Add(album);
-                        }
-                    }
-                }
-                t.Album = new DbLink(album);
-
-                //t.Album = dbAlbums.Select(x => new DbLink() { _id = x._id, Name = x.Name }).FirstOrDefault(x => x.Name == t.Album.Name);
-                for (int i = 0; i < t.TrackArtists.Count(); i++)
-                {
-                    t.TrackArtists[i] = artists.Values.Where(x => x.Name == t.TrackArtists[i].Name).Select(x => new DbLink() { _id = x._id, Name = x.Name }).FirstOrDefault();
-                }
-                t.TrackArtists = t.TrackArtists.DistinctBy(x => x._id).ToList();
-                dbTracks.Add(t);
-                ScannedFiles++;
-            }
-
-            // Update tracks to include found lyric files
-            ScannedFiles = 1;
-            FoundFiles = LyricFiles.Count;
-            CurrentStatus = StateManager.StringsManager.GetString("UpdateLyricsStatus");
-            foreach (var lyricFile in LyricFiles)
-            {
-                try
-                {
-                    var t = dbTracks.Where(x => x.Path.StartsWith(lyricFile.Replace(".lrc", "").Replace("\\", "/"))).FirstOrDefault();
-                    int idx = dbTracks.IndexOf(t);
-                    if (t != null)
-                    {
-                        dbTracks[idx].LyricsPath = lyricFile;
-                    }
-                    ScannedFiles++;
-                }
-                catch (Exception)
-                {
-
+                    track.Album = album;
+                    if (LyricFiles.TryGetValue(LyricsKey(track.Path), out var lrc)) track.LyricsPath = lrc;
+                    Track t = new Track(track);
+                    t.Album = new DbLink(album);
+                    t.TrackArtists = track.TrackArtists.Select(a => a.Name).Distinct().Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
+                    dbTracks.Add(t);
                 }
             }
 
-            // Bulk write to MongoDB
-            Upload(dbTracks, albums.Values.ToList(), artists.Values.ToList());
+            Upload(dbTracks, dbAlbums, touchedArtists.Values.ToList());
         }
         private static void Upload(List<Track> DbTracks, List<Album> DbAlbums, List<Artist> DbArtists)
         {
-            // Update Tracks
-            ScannedFiles = 1;
-            FoundFiles = 4;
             CurrentStatus = StateManager.StringsManager.GetString("WritingTracksStatus");
-
-            var trackModels = new List<WriteModel<Track>>();
-            foreach (var track in DbTracks)
+            if (DbTracks.Count != 0)
             {
-                var filter = Builders<Track>.Filter.Eq(a => a._id, track._id);
-                var update = Builders<Track>.Update.Set(a => a, track);
-
-                trackModels.Add(new ReplaceOneModel<Track>(filter, track) { IsUpsert = true });
+                tracksCollection.BulkWrite(DbTracks.Select(t => new ReplaceOneModel<Track>(Builders<Track>.Filter.Eq(a => a._id, t._id), t) { IsUpsert = true }),
+                                           new BulkWriteOptions { IsOrdered = false });
             }
 
-            if (trackModels.Count != 0)
-            {
-                tracksCollection.BulkWrite(trackModels);
-            }
-
-            // Update Albums
-            ScannedFiles = 2;
             CurrentStatus = StateManager.StringsManager.GetString("WritingAlbumsStatus");
-
-            var albumModels = new List<WriteModel<Album>>();
-            foreach (var album in DbAlbums)
+            if (DbAlbums.Count != 0)
             {
-                var filter = Builders<Album>.Filter.Eq(a => a._id, album._id);
-                var update = Builders<Album>.Update.Set(a => a, album);
-
-                albumModels.Add(new ReplaceOneModel<Album>(filter, album) { IsUpsert = true });
+                albumsCollection.BulkWrite(DbAlbums.Select(a => new ReplaceOneModel<Album>(Builders<Album>.Filter.Eq(x => x._id, a._id), a) { IsUpsert = true }),
+                                           new BulkWriteOptions { IsOrdered = false });
             }
 
-            if (albumModels.Count != 0)
-            {
-                albumsCollection.BulkWrite(albumModels);
-            }
-
-            // Update Artists
-            ScannedFiles = 3;
             CurrentStatus = StateManager.StringsManager.GetString("WritingArtistsStatus");
-
-            var artistModels = new List<WriteModel<Artist>>();
-            foreach (var artist in DbArtists)
+            if (DbArtists.Count != 0)
             {
-                var filter = Builders<Artist>.Filter.Eq(a => a._id, artist._id);
-                var update = Builders<Artist>.Update.Set(a => a, artist);
-
-                artistModels.Add(new ReplaceOneModel<Artist>(filter, artist) { IsUpsert = true });
+                artistsCollection.BulkWrite(DbArtists.Select(a => new ReplaceOneModel<Artist>(Builders<Artist>.Filter.Eq(x => x._id, a._id), a) { IsUpsert = true }),
+                                            new BulkWriteOptions { IsOrdered = false });
             }
-
-            if (artistModels.Count != 0)
-            {
-                artistsCollection.BulkWrite(artistModels);
-            }
-
-            ScannedFiles = 4;
         }
         private static void DeletePass()
         {
@@ -853,7 +715,9 @@ namespace Melon.LocalClasses
             var AlbumCollection = NewMelonDB.GetCollection<Album>("Albums");
             var TracksCollection = NewMelonDB.GetCollection<Track>("Tracks");
 
-            var tracksToDelete = tracks.Values.Where(t => !File.Exists(t.Path)).ToList();
+            // The walk already listed every file; only ask the disk about tracks it didn't see (a path stored with other
+            // slashes or casing still counts as present if the file is there).
+            var tracksToDelete = tracks.Values.Where(t => !WalkSeen.Contains(NormalizePath(t.Path)) && !File.Exists(t.Path)).ToList();
 
             ScannedFiles = 0;
             FoundFiles = tracks.Count();
@@ -882,15 +746,34 @@ namespace Melon.LocalClasses
                         artistsCollection.DeleteOne(arFilter);
                     }
                 }
-                Task u = new Task(() =>
-                {
-                    ScannedFiles++;
-                });
-                u.Start();
+                ScannedFiles++;
             }
 
            
         }
+        /// <summary>
+        /// Albums no track points to and artists nothing points to. A rescan that moves tracks to another album (an old
+        /// "Unknown Album" split into singles, an album artist fixed in the tags) used to leave the old documents behind.
+        /// </summary>
+        private static void SweepOrphans()
+        {
+            var usedAlbums = tracksCollection.Distinct<string>("Album._id", Builders<Track>.Filter.Empty).ToList().ToHashSet();
+            var orphanAlbums = albumsCollection.Find(Builders<Album>.Filter.Nin(a => a._id, usedAlbums)).Project(a => a._id).ToList();
+            if (orphanAlbums.Count > 0) albumsCollection.DeleteMany(Builders<Album>.Filter.In(a => a._id, orphanAlbums));
+
+            var usedArtists = tracksCollection.Distinct<string>("TrackArtists._id", Builders<Track>.Filter.Empty).ToList()
+                .Concat(albumsCollection.Distinct<string>("AlbumArtists._id", Builders<Album>.Filter.Empty).ToList())
+                .Concat(albumsCollection.Distinct<string>("ContributingArtists._id", Builders<Album>.Filter.Empty).ToList())
+                .ToHashSet();
+            var orphanArtists = artistsCollection.Find(Builders<Artist>.Filter.Nin(a => a._id, usedArtists)).Project(a => a._id).ToList();
+            if (orphanArtists.Count > 0)
+            {
+                artistsCollection.DeleteMany(Builders<Artist>.Filter.In(a => a._id, orphanArtists));
+                artistsCollection.UpdateMany(Builders<Artist>.Filter.Empty,
+                    Builders<Artist>.Update.PullFilter(a => a.ConnectedArtists, Builders<DbLink>.Filter.In(l => l._id, orphanArtists)));
+            }
+        }
+
         public static void UpdateCollections()
         {
             var NewMelonDB = StateManager.DbClient.GetDatabase("Melon");
@@ -926,33 +809,28 @@ namespace Melon.LocalClasses
         }
 
         // Utility Functions
-        private static bool IsAudioFile(string path)
+        /// <summary>Extensions the scanner reads (any case: "SONG.MP3" used to be skipped).</summary>
+        private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            var filename = Path.GetFileName(path);
-            if (!filename.EndsWith(".flac") && !filename.EndsWith(".aac") && !filename.EndsWith(".wma") &&
-                !filename.EndsWith(".wav") && !filename.EndsWith(".mp3") && !filename.EndsWith(".m4a") && !filename.EndsWith(".ogg"))
-            {
-                return false;
-            }
-
-            return true;
+            ".flac", ".aac", ".wma", ".wav", ".mp3", ".m4a", ".ogg", ".oga", ".opus", ".aif", ".aiff", ".alac", ".ape", ".wv",
+        };
+        private static bool IsAudioFile(string path) => AudioExtensions.Contains(Path.GetExtension(path) ?? "");
+        private static bool IsLyricsFile(string path) => path.EndsWith(".lrc", StringComparison.OrdinalIgnoreCase);
+        private static string NormalizePath(string path) => path.Replace("\\", "/");
+        private static string LyricsKey(string path)
+        {
+            path = NormalizePath(path);
+            var ext = Path.GetExtension(path);
+            return string.IsNullOrEmpty(ext) ? path : path[..^ext.Length];
         }
         private static List<string> SplitArtists(string artistsStr)
         {
             // TODO: Allow changing the list of delimiters
-            HashSet<string> artists = new HashSet<string>();
-            var aSplit = artistsStr.Split(StateManager.MelonSettings.ArtistSplitIndicators.ToArray(), StringSplitOptions.TrimEntries);
-            foreach (var a in aSplit)
-            {
-                string name = a;
-                if (name == "")
-                {
-                    name = StateManager.StringsManager.GetString("UnknownArtistStatus");
-                }
-                artists.Add(name);
-            }
-
-            return artists.ToList();
+            // Empty pieces are skipped: "A // B" splits on "/" into A, "", B, and the empty one is not an artist.
+            var artists = (artistsStr ?? "").Split(StateManager.MelonSettings.ArtistSplitIndicators.ToArray(), StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                                           .Distinct().ToList();
+            if (artists.Count == 0) artists.Add(StateManager.StringsManager.GetString("UnknownArtistStatus"));
+            return artists;
         }
         private static List<string> SplitGenres(string genresStr)
         {

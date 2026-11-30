@@ -180,6 +180,13 @@ internal sealed class MenuView : UIElement
                 int sign = key.Key == ConsoleKey.PageUp ? -1 : 1;
                 if (bodyScrolls) Scroll(sign * Math.Max(1, bodyView - 2)); else Move(sign * Math.Max(1, actionView - 1));
                 return true;
+            case ConsoleKey.Backspace when screen.Sub:
+            {
+                // Backspace is Back on side-panel menus, like Esc. Text prompts are separate controls, so typing is unaffected.
+                var back = screen.Items.FirstOrDefault(i => i.IsBack);
+                if (back != null) { Remember(); pick(back, false); }
+                return true;
+            }
             case ConsoleKey.Enter or ConsoleKey.Spacebar:
                 if (action >= 0 && action < screen.Items.Count && !screen.Items[action].IsHeader) { Remember(); pick(screen.Items[action], false); }
                 return true;
@@ -391,7 +398,7 @@ internal sealed class MenuView : UIElement
         {
             if (bodyTotal > bodyView) hints.Add((Selectable.Count <= 1 ? "↑↓ PgUp PgDn" : "PgUp PgDn", T("Scroll")));
             foreach (var shortcut in screen.Shortcuts.Where(s => s.Keys.Length > 0)) hints.Add((shortcut.Keys, shortcut.Hint));
-            hints.Add(("Esc", T(screen.Sub ? "Back" : "Quit")));
+            hints.Add((screen.Sub && screen.Items.Any(i => i.IsBack) ? "Esc Bksp" : "Esc", T(screen.Sub ? "Back" : "Quit")));
         }
         bool armed = !screen.Sub && term.QuitArmed;
         Chrome.Footer(b, p, hints, armed ? T("Press Esc again to quit") : null, armed ? Tone.Warn : Tone.Faint);

@@ -133,7 +133,9 @@
         </code></pre>
         <hr>
         <h3 id="download-track-with-transcoding">Download Track with Transcoding</h3>
-        <p>This endpoint allows users to download an mp3 transcoded version of a track in a specific bitrate.</p>
+        <p>Downloads a track re-encoded as MP3 or Opus at a chosen bitrate. Each encode is cached, so asking again (or a
+            player sending several Range requests) doesn't encode twice. Ogg Vorbis and Opus sources, and every source on
+            Linux and macOS, are decoded with FFmpeg; without it those answer <code>501</code>.</p>
         <p><strong>Details</strong>:</p>
         <ul>
             <li><strong>Endpoint</strong>: <code>/api/download/track-transcode</code></li>
@@ -144,19 +146,25 @@
         <ul>
             <li><strong>id</strong> (string, required): The unique identifier of the track to be transcoded and
                 downloaded.</li>
-            <li><strong>transcodeBitrate</strong> (int, optional): The desired bitrate of the transcoded track (default
-                is 256 kbps).</li>
+            <li><strong>format</strong> (string, optional): <code>mp3</code> (default) or <code>opus</code>. Opus comes as
+                Ogg Opus (<code>audio/ogg; codecs=opus</code>) at 48 kHz, stereo at most; it sounds about as good as MP3
+                at half the bitrate, so it suits metered or slow connections. Servers with it list
+                <code>opus-transcode</code> in <code>/api/search/features</code>.</li>
+            <li><strong>transcodeBitrate</strong> (int, optional): The bitrate in kbps. MP3: 32 to 320, default 256.
+                Opus: 16 to 256, default 128.</li>
             <li><strong>eq</strong> (string, optional): The ID of an <a href="/api/Eq.html">EQ filter</a> to apply
                 before encoding. Encodes are cached per filter version, so editing a filter makes a fresh one.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
             <li><strong>200 OK</strong>: Returns the transcoded track.</li>
+            <li><strong>400 Bad Request</strong>: <code>format</code> is not <code>mp3</code> or <code>opus</code>.</li>
             <li><strong>404 Not Found</strong>: Track not found, or the EQ filter doesn't exist or isn't visible to the
                 user.</li>
+            <li><strong>501 Not Implemented</strong>: The file needs FFmpeg to decode and the server doesn't have it.</li>
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
-        <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/download/track-transcode?id=66bc9aadab7ba419497e6a97&amp;transcodeBitrate=320"</span> \
+        <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/download/track-transcode?id=66bc9aadab7ba419497e6a97&amp;format=opus&amp;transcodeBitrate=96"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;User-JWT&gt;"</span>
         </code></pre>
         <hr>

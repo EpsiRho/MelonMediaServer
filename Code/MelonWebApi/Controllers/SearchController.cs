@@ -30,7 +30,7 @@ namespace MelonWebApi.Controllers
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("features")]
-        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq" }) { StatusCode = 200 };
+        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "chapters", "cast-v2" }) { StatusCode = 200 };
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("tracks")]

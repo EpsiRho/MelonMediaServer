@@ -86,6 +86,27 @@
              -H "</span>Authorization: Bearer &lt;JWT-token&gt;<span class="hljs-string">"</span>
         </code></pre>
       <hr />
+      <h3 id="what-the-scanner-fills-in">What the Scanner Fills In</h3>
+      <p>A tag the file has always wins. When one is missing, the scanner guesses:</p>
+      <ul>
+        <li><strong>No title</strong>: the file name, without a leading track number.</li>
+        <li><strong>No album artist</strong>: the track's first artist, instead of "Unknown Artist".</li>
+        <li><strong>No album</strong>: the track is its own single, named after the track.</li>
+        <li><strong>No disc or track number</strong>: 1, after looking for one in the file and folder names.</li>
+        <li><strong>No release type</strong>: from the release name first (live, dj-mix, soundtrack/OST, remix,
+          compilation, EP, single), then a Various Artists credit (compilation), then the size: up to 3 tracks under
+          30 minutes is a single, up to 6 under 30 minutes an EP, anything else an album. Types use the MusicBrainz
+          names, the same as files tagged with Picard.</li>
+        <li><strong>No embedded cover</strong>: album art falls back to <code>cover</code>, <code>folder</code>,
+          <code>front</code> or <code>album</code> (.jpg, .png, .webp) next to the files, or the only image there.</li>
+      </ul>
+      <p>
+        The scanner writes to the database every 2000 files instead of once at the end, so a new library starts showing up
+        within seconds of the scan starting. Albums that cross a batch are still put together whole. File extensions
+        are matched in any case (<code>.MP3</code> was skipped before) and <code>.opus</code>, <code>.oga</code> and
+        <code>.aiff</code> are read too.
+      </p>
+      <hr />
       <h3 id="get-scan-progress">Get Scan Progress</h3>
       <p>
         Fetches the current progress of an ongoing scan, including the number of
