@@ -214,6 +214,7 @@ namespace Melon.LocalClasses
 
             // Setup vars
             LyricFiles = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            WalkTimes = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
             ScannedFiles = 1; // Set to 1 to avoid divide by 0 errors
             FoundFiles = 1; // Set to 1 to avoid divide by 0 errors
             averageMilliseconds = 0;
@@ -243,22 +244,34 @@ namespace Melon.LocalClasses
             // Indexes exist before the first write, so the library is searchable as soon as the first chunk lands.
             IndexCollections();
 
-            // Read files with limited concurrency, writing each chunk to the database as it finishes.
-            var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = 15 };
-            var chunks = audioFiles.Chunk(ChunkSize).ToList();
-            for (int c = 0; c < chunks.Count; c++)
+            // Each disk is read by its own workers, all disks at once: hard drives front to back with a few reads in
+            // flight, SSDs with many (see DiskLayout). Workers take the next file one at a time (NoBuffering), so the
+            // reads in flight stay next to each other on the platter instead of each worker owning a distant slice.
+            // Finished files are written to the database in batches while reading carries on.
+            CurrentStatus = StateManager.StringsManager.GetString("ScannerScanning");
+            var queues = DiskLayout.Plan(audioFiles);
+            var done = new ConcurrentQueue<string>();
+            var readers = Task.WhenAll(queues.Select(q => Task.Run(() =>
+                Parallel.ForEach(Partitioner.Create(q.Files, EnumerablePartitionerOptions.NoBuffering),
+                                 new ParallelOptions { MaxDegreeOfParallelism = q.Parallelism },
+                                 file => { ScanInTrack(file); done.Enqueue(file); }))));
+            while (true)
             {
-                CurrentStatus = StateManager.StringsManager.GetString("ScannerScanning");
-                var chunk = chunks[c];
-                Parallel.ForEach(chunk, parallelOptions, file =>
+                bool finished = readers.IsCompleted;
+                if (done.Count >= ChunkSize || (finished && !done.IsEmpty))
                 {
-                    ScanInTrack(file);
-                });
-
-                CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
-                CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
-                CommitTracks(chunk.Select(NormalizePath));
+                    var batch = new List<string>(ChunkSize);
+                    while (batch.Count < ChunkSize && done.TryDequeue(out var file)) batch.Add(NormalizePath(file));
+                    CommitTracks(batch);
+                    CurrentStatus = StateManager.StringsManager.GetString("ScannerScanning");
+                    continue;
+                }
+                if (finished) break;
+                readers.Wait(250);
             }
+            readers.GetAwaiter().GetResult();
+            CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
+            CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
 
             // Lyrics that changed for tracks whose audio didn't (skip mode leaves those tracks out of the chunks).
             var lyricsOnly = tracks.Values.Where(t => LyricFiles.TryGetValue(LyricsKey(t.Path), out var l) && t.LyricsPath != l)
@@ -289,6 +302,7 @@ namespace Melon.LocalClasses
             albumsByName = null;
             artists = null;
             LyricFiles = null;
+            WalkTimes = new();
         }
 
         /// <summary>
@@ -323,40 +337,44 @@ namespace Melon.LocalClasses
             }
         }
 
+        /// <summary>Last-write times from the folder walk, so neither skip mode nor the read has to ask the disk again.</summary>
+        private static ConcurrentDictionary<string, DateTime> WalkTimes = new();
+
         private static List<string> ScanFolder(string path, bool skip)
         {
-            CurrentFolder = path;
             List<string> filesToProcess = new List<string>();
-            var folders = Directory.GetDirectories(path);
-            foreach (var folder in folders)
-            {
-                filesToProcess.AddRange(ScanFolder(folder, skip));
-            }
+            ScanFolder(new DirectoryInfo(path), skip, filesToProcess);
+            return filesToProcess;
+        }
 
-            var files = Directory.GetFiles(path);
-            foreach (var file in files)
+        private static void ScanFolder(DirectoryInfo dir, bool skip, List<string> filesToProcess)
+        {
+            CurrentFolder = dir.FullName;
+            // One listing per folder. The entries come with their times and attributes from the directory itself
+            // (NTFS index / getdents + stat batch), where File.GetLastWriteTimeUtc cost a metadata read per file.
+            var subfolders = new List<DirectoryInfo>();
+            foreach (var entry in dir.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true }))
             {
-                string normalizedPath = file.Replace("\\", "/");
-
+                if (entry is DirectoryInfo sub) { subfolders.Add(sub); continue; }
+                var file = entry.FullName;
                 if (IsAudioFile(file) || IsLyricsFile(file))
                 {
-                    if (skip && tracks.ContainsKey(normalizedPath))
+                    var written = entry.LastWriteTimeUtc;
+                    if (skip && tracks.TryGetValue(NormalizePath(file), out var known))
                     {
-                        var fileLastWriteTime = File.GetLastWriteTimeUtc(file);
-                        var trackLastModified = tracks[normalizedPath].LastModified.ToUniversalTime();
                         // Mongo stores milliseconds; the file system has ticks. Compare at the precision that survives.
-                        if (Math.Abs((fileLastWriteTime - trackLastModified).TotalMilliseconds) < 1)
-                        {
-                            //ScannedFiles++;
-                            continue;
-                        }
+                        if (Math.Abs((written - known.LastModified.ToUniversalTime()).TotalMilliseconds) < 1) continue;
                     }
+                    WalkTimes[file] = written;
                     filesToProcess.Add(file);
                 }
                 FoundFiles++;
             }
-
-            return filesToProcess;
+            // Linked folders are still followed, as Directory.GetDirectories did (.NET's own recursion would skip them).
+            foreach (var sub in subfolders.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                ScanFolder(sub, skip, filesToProcess);
+            }
         }
         private static void ScanInTrack(string file)
         {
@@ -404,7 +422,7 @@ namespace Melon.LocalClasses
                 var trackDoc = new ProtoTrack()
                 {
                     _id = ObjectId.GenerateNewId().ToString(),
-                    LastModified = File.GetLastWriteTimeUtc(file),
+                    LastModified = WalkTimes.TryGetValue(file, out var written) ? written : File.GetLastWriteTimeUtc(file),
                     DateAdded = DateTime.UtcNow,
                     Name = title,
                     Album = album,
@@ -422,7 +440,8 @@ namespace Melon.LocalClasses
                     Ratings = new List<UserStat>(),
                     PlayCounts = new List<UserStat>(),
                     SkipCounts = new List<UserStat>(),
-                    TrackArtCount = fileMetadata.EmbeddedPictures?.Count ?? 0,
+                    // Counted from headers; ATL's EmbeddedPictures would read every picture off the disk again.
+                    TrackArtCount = PictureCount.TryCount(file) ?? fileMetadata.EmbeddedPictures?.Count ?? 0,
                     TrackArtDefault = 0,
                     Duration = fileMetadata.DurationMs.ToString(),
                     TrackArtists = trackArtists.Select(x => new Artist(x)).ToList(),

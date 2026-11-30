@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyVersion>1.0.67.428</AssemblyVersion>
     <OutputType>Library</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

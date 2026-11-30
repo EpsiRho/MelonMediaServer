@@ -33,7 +33,7 @@ namespace Melon.LocalClasses
                 {
                     try
                     {
-                        var bytes = File.ReadAllBytes(path);
+                        var bytes = ReadMoov(path);
                         if (track <= 0 && TryReadPair(bytes, "trkn"u8, out var t, out var tt)) { track = t; if (trackTotal <= 0) trackTotal = tt; }
                         if (disc <= 0 && TryReadPair(bytes, "disk"u8, out var d, out var dt)) { disc = d; if (discTotal <= 0) discTotal = dt; }
                     }
@@ -65,6 +65,49 @@ namespace Melon.LocalClasses
             if (discTotal < disc) discTotal = disc;
             if (trackTotal < 0) trackTotal = 0;
             return new Numbers(track, trackTotal, disc, discTotal);
+        }
+
+        /// <summary>
+        /// The <c>trkn</c> and <c>disk</c> boxes of an MP4 file (<c>moov/udta/meta/ilst</c>), back to back. Steps over boxes
+        /// by their headers, so the audio (<c>mdat</c>), the sample tables (<c>trak</c>) and the cover (<c>covr</c>) are never
+        /// read: a few dozen bytes instead of the whole file. If the boxes aren't where they should be (the case this
+        /// exists for is a malformed tag list), it reads all of <c>moov</c>, and failing that the whole file.
+        /// </summary>
+        private static byte[] ReadMoov(string path)
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.RandomAccess);
+            var moov = Mp4Boxes.Find(fs, 0, fs.Length, "moov"u8);
+            if (moov is { } m)
+            {
+                var udta = Mp4Boxes.Find(fs, m.Start + m.Header, m.Start + m.Size, "udta"u8);
+                // meta is a full box: 4 bytes of version and flags before its children.
+                var meta = udta is { } u ? Mp4Boxes.Find(fs, u.Start + u.Header, u.Start + u.Size, "meta"u8) : null;
+                var ilst = meta is { } me ? Mp4Boxes.Find(fs, me.Start + me.Header + 4, me.Start + me.Size, "ilst"u8) : null;
+                if (ilst is { } il)
+                {
+                    using var picked = new MemoryStream();
+                    foreach (var name in new[] { "trkn"u8.ToArray(), "disk"u8.ToArray() })
+                    {
+                        if (Mp4Boxes.Find(fs, il.Start + il.Header, il.Start + il.Size, name) is not { } b || b.Size > 4096) continue;
+                        var box = new byte[b.Size];
+                        fs.Position = b.Start;
+                        fs.ReadExactly(box);
+                        picked.Write(box);
+                    }
+                    if (picked.Length > 0) return picked.ToArray();
+                }
+                if (m.Size <= 256L * 1024 * 1024)
+                {
+                    var box = new byte[m.Size];
+                    fs.Position = m.Start;
+                    fs.ReadExactly(box);
+                    return box;
+                }
+            }
+            fs.Position = 0;
+            var all = new byte[fs.Length];
+            fs.ReadExactly(all);
+            return all;
         }
 
         /// <summary>
