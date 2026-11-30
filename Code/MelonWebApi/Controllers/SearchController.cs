@@ -27,10 +27,11 @@ namespace MelonWebApi.Controllers
         /// (older servers answer 404). "stat-filters": PlayCounts, SkipCounts and Ratings filters compare numerically,
         /// with never-played/unrated items counting as 0. "top-rated": api/top-rated/*. "oracle": api/oracle/daily and
         /// monthly. "eq": saved EQ filters (api/eq/*) and the eq parameter on api/download/track and track-transcode.
+        /// "mix-tags": Tags on playlists and collections (create/update tags, clearTags, search tag).
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("features")]
-        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "chapters", "cast-v2" }) { StatusCode = 200 };
+        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "chapters", "cast-v2", "mix-tags" }) { StatusCode = 200 };
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("tracks")]

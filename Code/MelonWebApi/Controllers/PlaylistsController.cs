@@ -24,7 +24,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User")]
         [HttpPost("create")]
-        public ObjectResult CreatePlaylist(string name, string description = "", [FromQuery] List<string> ids = null, string defaultView = "")
+        public ObjectResult CreatePlaylist(string name, string description = "", [FromQuery] List<string> ids = null, string defaultView = "", [FromQuery] List<string> tags = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -54,6 +54,7 @@ namespace MelonWebApi.Controllers
             playlist.ArtworkPath = "";
             playlist.DefaultView = new[] { "tracks", "albums", "artists" }.Contains(defaultView) ? defaultView : "tracks";
             playlist.Tracks = new List<DbLink>();
+            playlist.Tags = MixTags.Normalize(tags);
             //var str = queue._id.ToString();
             var pFilter = Builders<Playlist>.Filter.Eq(x=>x._id, playlist._id);
             if(ids == null)
@@ -225,7 +226,8 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin, User")]
         [HttpPost("update")]
         public ObjectResult updatePlaylist(string id, string description = "", string name = "", [FromQuery] List<string> editors = null, [FromQuery] List<string> viewers = null,
-                                           string publicEditing = "", string publicViewing = "", string defaultView = "", bool clearDescription = false)
+                                           string publicEditing = "", string publicViewing = "", string defaultView = "", bool clearDescription = false,
+                                           [FromQuery] List<string> tags = null, bool clearTags = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                     .Where(c => c.Type == ClaimTypes.UserData)
@@ -300,6 +302,9 @@ namespace MelonWebApi.Controllers
                     }
                     plst.DefaultView = defaultView;
                 }
+                // Tags: a list replaces them all; clearTags empties them (a query string can't carry an empty list).
+                if (clearTags) plst.Tags = new List<string>();
+                else if (tags != null && tags.Count > 0) plst.Tags = MixTags.Normalize(tags);
 
                 PCollection.ReplaceOne(pFilter, plst);
             }
@@ -402,7 +407,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("search")]
-        public ObjectResult SearchPlaylists(int page, int count, string name="")
+        public ObjectResult SearchPlaylists(int page, int count, string name="", string tag = "")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -428,6 +433,8 @@ namespace MelonWebApi.Controllers
             // Combine filters with OR
             var combinedFilter = Builders<Playlist>.Filter.Or(ownerFilter, viewersFilter, publicViewingFilter, EditorsFilter);
             combinedFilter = combinedFilter & Builders<Playlist>.Filter.Regex(x=>x.Name, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(name ?? ""), "i"));
+            if (!string.IsNullOrWhiteSpace(tag))
+                combinedFilter = combinedFilter & Builders<Playlist>.Filter.Regex("Tags", new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(tag.Trim()) + "$", "i"));
             var plstProjection = Builders<Playlist>.Projection.Exclude(x => x.Tracks)
                                                               .Exclude(x => x.ArtworkPath);
 
