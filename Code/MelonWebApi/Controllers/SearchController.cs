@@ -28,10 +28,11 @@ namespace MelonWebApi.Controllers
         /// with never-played/unrated items counting as 0. "top-rated": api/top-rated/*. "oracle": api/oracle/daily and
         /// monthly. "eq": saved EQ filters (api/eq/*) and the eq parameter on api/download/track and track-transcode.
         /// "mix-tags": Tags on playlists and collections (create/update tags, clearTags, search tag).
+        /// "update-status": api/settings/update-status, and branch on check-for-updates and update-melon.
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("features")]
-        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "chapters", "cast-v2", "mix-tags" }) { StatusCode = 200 };
+        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "chapters", "cast-v2", "mix-tags", "update-status" }) { StatusCode = 200 };
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("tracks")]

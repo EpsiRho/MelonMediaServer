@@ -460,65 +460,6 @@ public sealed partial class ServerAdministration : IMelonAdministration
         }
     }
 
-    public Func<GithubResponse, Task>? PrepareWindowsUpdate { private get; set; }
-    private readonly SemaphoreSlim updateLock = new(1);
-    /// <summary>The newest release on this server's branch (tags look like "Beta-0.9.0.0").</summary>
-    private static async Task<GithubResponse> FetchRelease()
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/EpsiRho/MelonMediaServer/releases?per_page=100");
-        request.Headers.UserAgent.ParseAdd("MelonUpdater");
-        using var response = await Releases.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-        var releases = await response.Content.ReadFromJsonAsync<GithubResponse[]>() ?? throw new IOException("Empty release list.");
-        // A release counts by its tag, or by its title when the tag isn't "Branch-version" (see ReleaseTag.TagOf).
-        var latest = ReleaseTag.Latest(releases.Where(r => !r.draft).Select(r => ReleaseTag.TagOf(r.tag_name, r.name)).OfType<string>(), StateManager.Branch)
-            ?? throw new IOException($"No releases on the {StateManager.Branch} branch.");
-        return releases.First(r => !r.draft && ReleaseTag.TagOf(r.tag_name, r.name) == latest.Tag);
-    }
-
-    private static bool IsNewer(GithubResponse release) =>
-        ReleaseTag.TryParse(ReleaseTag.TagOf(release.tag_name, release.name), out var tag) && tag.Version > System.Version.Parse(StateManager.Version);
-
-    public async Task<ReleaseInfo> CheckForUpdates()
-    {
-        var release = await FetchRelease();
-        bool available = IsNewer(release);
-        return new(available, StateManager.Version, ReleaseTag.TagOf(release.tag_name, release.name) ?? release.tag_name, release.body ?? "");
-    }
-
-    public async Task<bool> ApplyUpdate()
-    {
-        if (!await updateLock.WaitAsync(0)) throw new InvalidOperationException("An update is already being prepared.");
-        try
-        {
-            var release = await FetchRelease();
-            if (!IsNewer(release)) return false;
-            if (OperatingSystem.IsWindows())
-            {
-                var prepare = PrepareWindowsUpdate ?? throw new InvalidOperationException("The host does not support Windows bundle updates.");
-                await prepare(release);
-            }
-            else StartInstaller();
-            Stop();
-            return true;
-        }
-        finally { updateLock.Release(); }
-    }
-
-    private static void StartInstaller()
-    {
-        // Bundle layout: <root>/Server (this process) and <root>/Installer.
-        var server = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var root = server.Name.Equals("Server", StringComparison.OrdinalIgnoreCase) ? server.Parent!.FullName : server.FullName;
-        var directory = Directory.Exists(Path.Combine(root, "Installer")) ? Path.Combine(root, "Installer") : server.FullName;
-        var program = Path.Combine(directory, OperatingSystem.IsWindows() ? "MelonInstaller.exe" : "MelonInstaller");
-        // Releases carry their own .NET, so the installer is always a native exe; there's no "dotnet MelonInstaller.dll" to fall back on.
-        if (!File.Exists(program)) throw new FileNotFoundException("MelonInstaller was not found next to the server.", program);
-        var start = new ProcessStartInfo(program) { UseShellExecute = false };
-        foreach (var arg in new[] { "-update", "-restart", "-installPath", root, "-branch", StateManager.Branch, "-lang", Language }) start.ArgumentList.Add(arg);
-        Process.Start(start);
-    }
-
     public void Stop() => ShutdownRequested?.Invoke(false);
     public void Restart() => ShutdownRequested?.Invoke(true);
 }

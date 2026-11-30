@@ -52,12 +52,35 @@ public sealed partial class MainWindow
         if (status == null) return;
         Section(page, "Updates");
         page.Children.Add(Card(Row(Text(release == null ? T("Melon updates") : release.UpdateAvailable ? T("Update available") + " · " + release.LatestVersion : T("Up to date")),
-            ButtonFor("Check for updates", async () => release = await Read<ReleaseInfo>(nameof(IMelonAdministration.CheckForUpdates))))));
-        if (release?.UpdateAvailable == true)
-            page.Children.Add(ButtonFor("Install update", async () =>
+            ButtonFor("Check for updates", async () => release = await Read<ReleaseInfo>(nameof(IMelonAdministration.CheckForUpdates),
+                new { branch = release?.Branch is { Length: > 0 } b ? b : status.Branch })))));
+        // Branches come from the release tags; switching is only offered once there is more than one.
+        if (release?.Branches is { Length: > 1 } branches)
+        {
+            var picker = new ComboBox();
+            foreach (var name in branches) picker.Items.Add(new ComboBoxItem { Tag = name, Content = name });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(picker, T("Branch"));
+            picker.SelectedIndex = Array.FindIndex(branches, b => b.Equals(release.Branch, StringComparison.OrdinalIgnoreCase));
+            picker.SelectionChanged += async (_, _) =>
             {
-                if (await Read<bool>(nameof(IMelonAdministration.ApplyUpdate))) Close();
+                if (picker.SelectedItem is ComboBoxItem { Tag: string name })
+                    await Act(async () => release = await Read<ReleaseInfo>(nameof(IMelonAdministration.CheckForUpdates), new { branch = name }));
+            };
+            page.Children.Add(Card(Row(Text(T("Branch")), picker)));
+        }
+        else page.Children.Add(Card(Row(Text(T("Branch")), Text(status.Branch))));
+        if (release?.UpdateAvailable == true && updating?.Active != true)
+        {
+            bool switching = !release.Branch.Equals(status.Branch, StringComparison.OrdinalIgnoreCase);
+            if (release.Downgrade)
+                page.Children.Add(Text(T("This goes to a lower version number. Settings and data are kept, but a newer database may not open on the older version.")));
+            page.Children.Add(ButtonFor(switching ? "Switch branch" : "Install update", async () =>
+            {
+                // The update runs in the background; the banner follows it, and this window restarts into the new version.
+                if (await Read<bool>(nameof(IMelonAdministration.ApplyUpdate), new { branch = release.Branch })) followingUpdate = true;
+                else release = null;
             }, true, false));
+        }
         if (release != null)
         {
             Section(page, "Latest changelog");

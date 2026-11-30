@@ -24,6 +24,13 @@ public sealed partial class MainWindow : WindowEx
     private string? selectedPlugin, selectedAuthor;
     private string pluginOrder = "Name";
     private ReleaseInfo? release;
+    /// <summary>The update being followed, from the server or (while it's down) the status file in Melon's data folder.</summary>
+    private Melon.Models.UpdateProgress? updating;
+    /// <summary>An update ran during this session, so a "done" means this window should restart into the new version.</summary>
+    private bool followingUpdate;
+    // Read before an update renames this exe away, so a relaunch starts the new one at the same path.
+    private readonly string? startedFrom = Environment.ProcessPath;
+    private string? lastDataDirectory;
     private readonly string? dataPath = Environment.GetEnvironmentVariable("MELON_CONTROLLER_DATA_PATH");
 
     public MainWindow()
@@ -102,7 +109,7 @@ public sealed partial class MainWindow : WindowEx
             var previous = status;
             var previousSettings = settings;
             var oldLanguage = language;
-            try { status = await Read<ServerStatus>(nameof(IMelonAdministration.GetStatus)); }
+            try { status = await Read<ServerStatus>(nameof(IMelonAdministration.GetStatus)); await FollowUpdate(); }
             catch (TimeoutException) when (startIfStopped && !stopRequested)
             {
                 await StartServer();
@@ -129,6 +136,7 @@ public sealed partial class MainWindow : WindowEx
             bool changed = serviceRunning != running || startIfStopped || status != null || Body.Content == null;
             status = null;
             serviceRunning = running;
+            await FollowUpdate();
             UpdateWarning();
             if (changed) await Render();
             if (startIfStopped && ex is not TimeoutException) Error(ex);
@@ -199,8 +207,62 @@ public sealed partial class MainWindow : WindowEx
         finally { busy = false; Body.IsEnabled = true; }
     }
 
+    /// <summary>
+    /// Reads where an update is: from the server while it's up, from the status file while it's down for the swap. Once
+    /// the new server answers, the exe under this window is the new version (the old one was renamed out of the way
+    /// while it ran), so start it and close.
+    /// </summary>
+    private async Task FollowUpdate()
+    {
+        if (status != null)
+        {
+            lastDataDirectory = status.DataDirectory;
+            try { updating = await Read<Melon.Models.UpdateProgress>(nameof(IMelonAdministration.GetUpdateStatus)); }
+            catch (InvalidOperationException) { updating = null; } // "Unknown method." from an older server
+        }
+        else
+        {
+            var data = lastDataDirectory ?? dataPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Melon");
+            updating = Melon.Models.UpdateProgress.Read(data);
+        }
+        if (updating?.Active == true) followingUpdate = true;
+        if (followingUpdate && status != null && updating?.Step == Melon.Models.UpdateProgress.Steps.Done)
+        {
+            followingUpdate = false;
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(startedFrom!)
+                    { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory })?.Dispose();
+                Close();
+            }
+            catch (Exception ex) { Error(ex); }
+        }
+    }
+
     private void UpdateWarning()
     {
+        if (updating?.Active == true)
+        {
+            ConnectionBar.Severity = InfoBarSeverity.Informational;
+            ConnectionBar.Title = T("Updating Melon");
+            ConnectionBar.Message = $"{T(updating.Message)}  ·  {updating.FromVersion} → {updating.ToVersion}";
+            ConnectionBar.Content = new ProgressBar { IsIndeterminate = updating.Percent < 0, Value = Math.Max(0, updating.Percent), Margin = new Thickness(0, 0, 0, 8) };
+            ConnectionBar.ActionButton = null;
+            ConnectionBar.IsOpen = true;
+            return;
+        }
+        ConnectionBar.Content = null;
+        ConnectionBar.Message = "";
+        if (followingUpdate && updating?.Step == Melon.Models.UpdateProgress.Steps.Failed)
+        {
+            ConnectionBar.Severity = InfoBarSeverity.Error;
+            ConnectionBar.Title = T("Update failed");
+            ConnectionBar.Message = T(updating.Message) + (updating.Error == null ? "" : "  " + updating.Error);
+            ConnectionBar.ActionButton = null;
+            ConnectionBar.IsOpen = true;
+            return;
+        }
+        ConnectionBar.Severity = InfoBarSeverity.Warning;
         bool offline = status == null, database = status?.DatabaseConnected == false;
         bool restart = settings?.RestartRequired == true && !offline;
         ConnectionBar.Title = T(offline ? serviceRunning ? "Melon service running. Controller disconnected." : "Melon is stopped or unavailable" : database ? "MongoDB is disconnected" : "Restart to apply settings");

@@ -6,6 +6,7 @@ using Melon.LocalClasses;
 using Melon.LocalClasses.Networking;
 using Melon.Models;
 using MelonLib.API;
+using MelonInstaller.Classes;
 using MelonWebApi.Middleware;
 using MelonWebApi.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -27,6 +28,23 @@ namespace MelonWebApi
         public const string AuthRateLimit = "auth", AnonymousArtRateLimit = "anonymous-art";
         public const long MaxRequestBodyBytes = 1024 * 1024;
 
+        /// <summary>
+        /// One server per data folder. After an update on Linux/macOS the new server is started before the old one has
+        /// exited (--updated), so it waits for the folder to be let go.
+        /// </summary>
+        private static FileStream OpenLock(TimeSpan wait)
+        {
+            var deadline = DateTime.UtcNow + wait;
+            while (true)
+            {
+                try
+                {
+                    return new FileStream(Path.Combine(StateManager.melonPath, "server.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (IOException) when (DateTime.UtcNow < deadline) { Thread.Sleep(500); }
+            }
+        }
+
         public static async Task<int> Main(string[] args)
         {
             // Response models are projections of the stored documents; tolerate fields they don't declare
@@ -42,13 +60,15 @@ namespace MelonWebApi
                 return 0;
             }
             var admin = ServerAdministration.Instance;
-            admin.PrepareWindowsUpdate = release =>
-            {
-                var asset = release.assets.FirstOrDefault(a => MelonInstaller.Classes.WindowsBundleUpdate.IsBundleAsset(a.name));
-                return MelonInstaller.Classes.WindowsBundleUpdate.Prepare(UpdateDownloads, new DirectoryInfo(AppContext.BaseDirectory).Parent!.FullName,
-                    asset?.browser_download_url, asset?.digest, StateManager.melonPath, Environment.ProcessId,
-                    Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService());
-            };
+            // The bundle root holds Server (this exe), Controller, CLI and Installer.
+            var bundleRoot = new DirectoryInfo(AppContext.BaseDirectory).Parent!.FullName;
+            admin.Updates = new UpdateHooks(
+                Stage: (url, digest, progress, verifying) => BundleUpdate.Stage(UpdateDownloads, bundleRoot, url, digest, null, progress, verifying),
+                SwapInPlace: BundleUpdate.SwapInPlace,
+                LaunchWindowsSwap: stage => BundleUpdate.LaunchWindowsSwap(stage, Environment.ProcessId, StateManager.melonPath,
+                    Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService()),
+                IsBundleAsset: BundleUpdate.IsBundleAsset,
+                CleanStale: () => BundleUpdate.CleanStale(bundleRoot));
             if (StateManager.LaunchArgs.ContainsKey("help"))
             {
                 foreach (var option in admin.GetHelp()) Console.WriteLine($"{option.Key}  {option.Value}");
@@ -62,11 +82,10 @@ namespace MelonWebApi
             if (StateManager.LaunchArgs.TryGetValue("dataPath", out var path))
                 StateManager.melonPath = Path.GetFullPath(path);
             Directory.CreateDirectory(StateManager.melonPath);
-            using var ownership = new FileStream(Path.Combine(StateManager.melonPath, "server.lock"), FileMode.OpenOrCreate,
-                FileAccess.ReadWrite, FileShare.None);
+            using var ownership = OpenLock(StateManager.LaunchArgs.ContainsKey("updated") ? TimeSpan.FromMinutes(1) : TimeSpan.Zero);
             if (StateManager.LaunchArgs.ContainsKey("setup"))
                 Console.WriteLine("Open a local controller to configure MongoDB and create the first administrator.");
-            bool restart;
+            bool restart, updateSettled = false;
             do
             {
                 restart = false;
@@ -84,6 +103,7 @@ namespace MelonWebApi
                         fileSizeLimitBytes: Math.Clamp(logLimits?.LogFileMegabytes ?? 100, 1, 1024) * 1024L * 1024,
                         rollOnFileSizeLimit: true, retainedFileCountLimit: Math.Clamp(logLimits?.LogFilesKept ?? 5, 1, 100))
                     .WriteTo.Console().CreateLogger();
+                if (!updateSettled) { updateSettled = true; admin.FinishUpdate(); }
                 admin.ShutdownRequested += Shutdown;
                 Console.CancelKeyPress += Interrupt;
                 var control = new LocalControllerServer(admin, LocalControllerClient.GetPipeName(StateManager.melonPath)).RunAsync(stopping.Token);
