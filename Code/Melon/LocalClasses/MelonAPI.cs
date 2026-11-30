@@ -21,6 +21,12 @@ namespace Melon.LocalClasses
     /// </summary>
     public static class MelonAPI
     {
+        /// <summary>
+        /// Play-count sorts rank the whole library (unplayed items count as 0), which can pass MongoDB's 100 MB in-memory
+        /// sort limit on big libraries. MongoDB 6.0+ spills to disk by default; older servers need to be asked.
+        /// </summary>
+        private static readonly AggregateOptions SortToDisk = new() { AllowDiskUse = true };
+
         public static List<Track> ShuffleTracks(List<Track> tracks, string UserId, ShuffleType type, bool fullRandom = false, bool enableTrackLinks = true)
         {
             Random rng = new Random();
@@ -673,7 +679,7 @@ namespace Melon.LocalClasses
                     switch (sort)
                     {
                         case "PlayCountDesc":
-                            var pipeline = TracksCollection.Aggregate()
+                            var pipeline = TracksCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseTrackProjection)
                                             .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
@@ -683,7 +689,7 @@ namespace Melon.LocalClasses
 
                             return pipeline.ToList();
                         case "PlayCountAsc":
-                            var pipelineAsc = TracksCollection.Aggregate()
+                            var pipelineAsc = TracksCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseTrackProjection)
                                             .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
@@ -1030,7 +1036,7 @@ namespace Melon.LocalClasses
                     switch (sort)
                     {
                         case "PlayCountDesc":
-                            var pipeline = AlbumsCollection.Aggregate()
+                            var pipeline = AlbumsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
                                             .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
@@ -1040,7 +1046,7 @@ namespace Melon.LocalClasses
 
                             return pipeline.ToList();
                         case "PlayCountAsc":
-                            var pipelineAsc = AlbumsCollection.Aggregate()
+                            var pipelineAsc = AlbumsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
                                             .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
@@ -1315,7 +1321,7 @@ namespace Melon.LocalClasses
                     switch (sort)
                     {
                         case "PlayCountDesc":
-                            var pipeline = ArtistsCollection.Aggregate()
+                            var pipeline = ArtistsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
                                             .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
@@ -1325,7 +1331,7 @@ namespace Melon.LocalClasses
 
                             return pipeline.ToList();
                         case "PlayCountAsc":
-                            var pipelineAsc = ArtistsCollection.Aggregate()
+                            var pipelineAsc = ArtistsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
                                             .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
