@@ -359,7 +359,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/discover/artists", curId, new Dictionary<string, object>()
+            var args = new WebApiEventArgs("api/discover/time", curId, new Dictionary<string, object>()
             {
                 { "time", time },
                 { "span", span },
@@ -370,127 +370,121 @@ namespace MelonWebApi.Controllers
                 { "includeRecent", includeRecent }
             });
 
+            if (!DateTime.TryParse(time, out DateTime ts))
+            {
+                args.SendEvent("Invalid time", 400, Program.mWebApi);
+                return new ObjectResult("Invalid time") { StatusCode = 400 };
+            }
+            if (count <= 0)
+            {
+                args.SendEvent("Sent a List of DbLinks", 200, Program.mWebApi);
+                return new ObjectResult(new List<DbLink>()) { StatusCode = 200 };
+            }
+
             var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
             var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var TracksCollection = mongoDatabase.GetCollection<Track>("Tracks");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-            var StatsCollection = mongoDatabase.GetCollection<PlayStat>("Stats");
+            var TracksCollection = mongoDatabase.GetCollection<BsonDocument>("Tracks");
+            var ArtistsCollection = mongoDatabase.GetCollection<BsonDocument>("Artists");
+            var StatsCollection = mongoDatabase.GetCollection<BsonDocument>("Stats");
 
-            HashSet<string> Genres = new HashSet<string>();
-            HashSet<string> Artists = new HashSet<string>();
-            HashSet<string> TrackIds = new HashSet<string>();
-            HashSet<string> NewTrackIds = new HashSet<string>();
+            // This user's plays from the last `span` days. The user and date filters run in Mongo
+            // (indexed on UserId + LogDate); only the time-of-day window is checked here.
+            var statFilter = new BsonDocument
+            {
+                { "UserId", curId ?? "" },
+                { "LogDate", new BsonDocument("$gte", ts.AddDays(-span)) }
+            };
+            var statProjection = new BsonDocument { { "TrackId", 1 }, { "ArtistIds", 1 }, { "Genres", 1 }, { "LogDate", 1 } };
+            var stats = StatsCollection.Find(statFilter).Project(statProjection).ToList();
 
-            DateTime ts = DateTime.Parse(time);
-            DateTime tsStart = ts.Subtract(TimeSpan.FromMinutes(30));
-            DateTime tsEnd = ts.Add(TimeSpan.FromMinutes(30));
+            var windowStart = ts.TimeOfDay - TimeSpan.FromMinutes(30);
+            var windowEnd = ts.TimeOfDay + TimeSpan.FromMinutes(30);
+            bool InWindow(DateTime d)
+            {
+                var t = d.TimeOfDay;
+                if (windowStart < TimeSpan.Zero) return t >= windowStart + TimeSpan.FromDays(1) || t < windowEnd;
+                if (windowEnd > TimeSpan.FromDays(1)) return t >= windowStart || t < windowEnd - TimeSpan.FromDays(1);
+                return t >= windowStart && t < windowEnd;
+            }
 
-            var stats = StatsCollection.AsQueryable()
-                                       .Where(x => x.LogDate >= ts.AddDays(-span) &&
-                                              x.LogDate.TimeOfDay >= tsStart.TimeOfDay && x.LogDate.TimeOfDay < tsEnd.TimeOfDay)
-                                       .ToList();
+            HashSet<string> genres = new HashSet<string>();
+            HashSet<string> artists = new HashSet<string>();
+            HashSet<string> recentIds = new HashSet<string>();
             foreach (var stat in stats)
             {
-                foreach (var genre in stat.Genres) { Genres.Add(genre); }
-                foreach (var artist in stat.ArtistIds) { Artists.Add(artist); }
-                TrackIds.Add(stat.TrackId);
+                if (!stat.TryGetValue("LogDate", out var ld) || !ld.IsValidDateTime || !InWindow(ld.ToUniversalTime())) continue;
+                if (stat.TryGetValue("TrackId", out var tid) && tid.IsString && tid.AsString != "") recentIds.Add(tid.AsString);
+                if (stat.TryGetValue("ArtistIds", out var aids) && aids.IsBsonArray)
+                    foreach (var a in aids.AsBsonArray) if (a.IsString && a.AsString != "") artists.Add(a.AsString);
+                if (stat.TryGetValue("Genres", out var gs) && gs.IsBsonArray)
+                    foreach (var g in gs.AsBsonArray) if (g.IsString && g.AsString != "") genres.Add(g.AsString);
             }
-            Genres.Remove("");
-            Artists.Remove("");
 
+            // Candidate ids with a weight; lower sorts earlier. Recent plays get 0, related tracks 0.2.
+            Dictionary<string, double> candidates = new Dictionary<string, double>();
+            var idOnly = new BsonDocument("_id", 1);
 
-            if (includeArtists)
+            if (includeArtists && artists.Count > 0)
             {
-                var artistFilter = Builders<Artist>.Filter.In(x => x._id, Artists);
-                var artists = ArtistsCollection.Find(artistFilter).ToList();
-
-                HashSet<string> artistIds = new HashSet<string>();
-                foreach (var artist in artists)
+                var connected = ArtistsCollection.Find(new BsonDocument("_id", new BsonDocument("$in", new BsonArray(artists))))
+                                                 .Project(new BsonDocument("ConnectedArtists._id", 1)).ToList();
+                foreach (var artist in connected)
                 {
-                    foreach (var a in artist.ConnectedArtists.Select(x => x._id))
-                    {
-                        artistIds.Add(a);
-                    }
+                    if (artist.TryGetValue("ConnectedArtists", out var ca) && ca.IsBsonArray)
+                        foreach (var c in ca.AsBsonArray)
+                            if (c.IsBsonDocument && c.AsBsonDocument.TryGetValue("_id", out var cid) && cid.IsString) artists.Add(cid.AsString);
                 }
 
-                var artistConnectionsFilter = Builders<Artist>.Filter.In(x => x._id, artistIds);
-                var connections = ArtistsCollection.Find(artistConnectionsFilter).ToList();
-
-                foreach (var artist in connections)
-                {
-                    if (!artists.Where(x => x._id == artist._id).Any())
-                    {
-                        artists.Add(artist);
-                    }
-                }
-
-                foreach (var artist in artists)
-                {
-                    var artistTracks = TracksCollection.Find(x => x.TrackArtists.Any(x => x._id == artist._id)).ToList();
-                    foreach (var track in artistTracks)
-                    {
-                        NewTrackIds.Add(track._id);
-                    }
-                }
+                var artistTracks = TracksCollection.Find(new BsonDocument("TrackArtists._id", new BsonDocument("$in", new BsonArray(artists))))
+                                                   .Project(idOnly).ToList();
+                foreach (var t in artistTracks) candidates.TryAdd(t["_id"].AsString, 0.2);
             }
 
-            if (includeGenres)
+            if (includeGenres && genres.Count > 0)
             {
-                var projection = Builders<Track>.Projection.Include(x => x._id);
-                var genrefilter = Builders<Track>.Filter.AnyIn(x => x.TrackGenres, Genres);
-                var genreBasedTracks = TracksCollection.Find(genrefilter).Project(projection).ToList();
-
-                foreach (var track in genreBasedTracks)
-                {
-                    NewTrackIds.Add(track["_id"].AsString);
-                }
+                var genreTracks = TracksCollection.Find(new BsonDocument("TrackGenres", new BsonDocument("$in", new BsonArray(genres))))
+                                                  .Project(idOnly).ToList();
+                foreach (var t in genreTracks) candidates.TryAdd(t["_id"].AsString, 0.2);
             }
 
-            var firstFilter = Builders<Track>.Filter.In(x => x._id, TrackIds);
-            var firstTracks = TracksCollection.Find(firstFilter).ToList();
-
-            var finalFilter = Builders<Track>.Filter.In(x => x._id, NewTrackIds);
-            var finalTracks = TracksCollection.Find(finalFilter).ToList();
-
-            string username = User.Identity.Name;
-
-            Dictionary<Track, double> tracks = finalTracks.Select(x => KeyValuePair.Create(x, 0.2)).ToDictionary();
             if (includeRecent)
             {
-                foreach (var track in firstTracks)
-                {
-                    tracks.TryAdd(track, 0.0);
-                }
+                foreach (var id in recentIds) candidates[id] = 0.0;
             }
 
+            // Pick ids first, then load only the fields needed for those.
             Random rng = new Random();
-            List<Track> shuffledList = tracks.OrderBy(item => rng.NextDouble() + item.Value)
-                                             .Select(item => item.Key)
-                                             .ToList();
+            var pickedIds = candidates.OrderBy(x => rng.NextDouble() + x.Value).Take(count).Select(x => x.Key).ToList();
+
+            var trackProjection = new BsonDocument { { "_id", 1 }, { "Name", 1 }, { "nextTrack", 1 } };
+            var loaded = TracksCollection.Find(new BsonDocument("_id", new BsonDocument("$in", new BsonArray(pickedIds))))
+                                         .Project(trackProjection).ToList()
+                                         .ToDictionary(x => x["_id"].AsString);
+            List<BsonDocument> shuffledList = pickedIds.Where(loaded.ContainsKey).Select(x => loaded[x]).ToList();
 
             if (enableTrackLinks)
             {
-                for (int i = 0; i < shuffledList.Count() - 1; i++)
+                // A linked track (nextTrack) that made the list gets moved right after the track it follows.
+                var index = new Dictionary<string, int>();
+                for (int i = 0; i < shuffledList.Count; i++) index[shuffledList[i]["_id"].AsString] = i;
+                for (int i = 0; i < shuffledList.Count - 1; i++)
                 {
-                    if (shuffledList[i].nextTrack != "")
-                    {
-                        for (int j = 0; j < shuffledList.Count(); j++)
-                        {
-                            if (shuffledList[j]._id == shuffledList[i].nextTrack)
-                            {
-                                var temp = shuffledList[i + 1];
-                                shuffledList[i + 1] = shuffledList[j];
-                                shuffledList[j] = temp;
-                                break;
-                            }
-                        }
-                    }
+                    var next = shuffledList[i].GetValue("nextTrack", BsonNull.Value);
+                    if (!next.IsString || next.AsString == "" || !index.TryGetValue(next.AsString, out int j) || j == i + 1) continue;
+                    var temp = shuffledList[i + 1];
+                    shuffledList[i + 1] = shuffledList[j];
+                    shuffledList[j] = temp;
+                    index[shuffledList[i + 1]["_id"].AsString] = i + 1;
+                    index[shuffledList[j]["_id"].AsString] = j;
                 }
             }
 
-            count = count <= shuffledList.Count ? count : shuffledList.Count;
             args.SendEvent("Sent a List of DbLinks", 200, Program.mWebApi);
-            return new ObjectResult(shuffledList.Slice(0, count).Select(x => new DbLink(x))) { StatusCode = 200 };
+            return new ObjectResult(shuffledList.Select(x => new DbLink()
+            {
+                _id = x["_id"].AsString,
+                Name = x.GetValue("Name", "").IsString ? x["Name"].AsString : ""
+            })) { StatusCode = 200 };
         }
     }
 }

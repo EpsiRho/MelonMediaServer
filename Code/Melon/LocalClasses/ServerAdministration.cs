@@ -57,6 +57,7 @@ public sealed partial class ServerAdministration : IMelonAdministration
             AuthSessions.EnsureIndexes(Database);
             SecurityLog.EnsureIndexes(Database);
             EqFilters.EnsureIndexes(Database);
+            StatsIndexes.EnsureIndexes(Database);
             connected = true;
             if (!needsAdmin) File.Delete(Path.Combine(melonPath, "Configs", "setup.pending"));
             if (conversions.Length > 0 && LaunchArgs.ContainsKey("allowConversion"))
