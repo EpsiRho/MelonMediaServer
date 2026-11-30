@@ -212,9 +212,16 @@ namespace Melon.LocalClasses
             LoadLibrary();
             guessedThisScan = new HashSet<string>();
 
+            // A library last scanned by an older scanner is read in full once, so the new rules (album artist, singles,
+            // disc/track 1, release types) reach files that haven't changed. Quick scans skip unchanged files otherwise.
+            var scannerState = newMelonDB.GetCollection<BsonDocument>("ScannerState");
+            int storedVersion = scannerState.Find(Builders<BsonDocument>.Filter.Eq("_id", "scanner")).FirstOrDefault()?.GetValue("Version", 0).ToInt32() ?? 0;
+            if (skip && storedVersion < ScannerVersion) skip = false;
+
             // Setup vars
             LyricFiles = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             WalkTimes = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            WalkSeen = new HashSet<string>();
             ScannedFiles = 1; // Set to 1 to avoid divide by 0 errors
             FoundFiles = 1; // Set to 1 to avoid divide by 0 errors
             averageMilliseconds = 0;
@@ -283,6 +290,7 @@ namespace Melon.LocalClasses
             CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
             CurrentStatus = StateManager.StringsManager.GetString("DeletionStepStatus");
             DeletePass();
+            SweepOrphans();
 
             // Update any collections with new track lists
             CurrentFolder = StateManager.StringsManager.GetString("NotApplicableStatus");
@@ -296,6 +304,9 @@ namespace Melon.LocalClasses
             CurrentFile = StateManager.StringsManager.GetString("NotApplicableStatus");
             CurrentStatus = StateManager.StringsManager.GetString("CompletionStatus");
             IndexCollections();
+            scannerState.ReplaceOne(Builders<BsonDocument>.Filter.Eq("_id", "scanner"),
+                                    new BsonDocument { { "_id", "scanner" }, { "Version", ScannerVersion }, { "LastScan", DateTime.UtcNow } },
+                                    new ReplaceOptions { IsUpsert = true });
 
             tracks = null;
             albums = null;
@@ -303,6 +314,7 @@ namespace Melon.LocalClasses
             artists = null;
             LyricFiles = null;
             WalkTimes = new();
+            WalkSeen = new();
         }
 
         /// <summary>
@@ -340,6 +352,15 @@ namespace Melon.LocalClasses
         /// <summary>Last-write times from the folder walk, so neither skip mode nor the read has to ask the disk again.</summary>
         private static ConcurrentDictionary<string, DateTime> WalkTimes = new();
 
+        /// <summary>Every audio file the walk saw, skipped or not (normalized paths): the delete pass checks against it.</summary>
+        private static HashSet<string> WalkSeen = new();
+
+        /// <summary>
+        /// Bumped when the scanner starts filling in fields differently. A library stored by an older version gets one
+        /// full read even when a quick scan is asked for. 2: album artist / singles / numbering / release-type rules.
+        /// </summary>
+        public const int ScannerVersion = 2;
+
         private static List<string> ScanFolder(string path, bool skip)
         {
             List<string> filesToProcess = new List<string>();
@@ -357,6 +378,7 @@ namespace Melon.LocalClasses
             {
                 if (entry is DirectoryInfo sub) { subfolders.Add(sub); continue; }
                 var file = entry.FullName;
+                if (IsAudioFile(file)) WalkSeen.Add(NormalizePath(file));
                 if (IsAudioFile(file) || IsLyricsFile(file))
                 {
                     var written = entry.LastWriteTimeUtc;
@@ -407,7 +429,7 @@ namespace Melon.LocalClasses
                 bool noAlbum = string.IsNullOrWhiteSpace(fileMetadata.Album);
                 string albumName = noAlbum ? title : fileMetadata.Album.Trim();
                 string releaseType = fileMetadata.AdditionalFields.TryGetValue("RELEASETYPE", out var rt) && !string.IsNullOrWhiteSpace(rt)
-                    ? rt
+                    ? ScannerInference.NormalizeReleaseType(rt)
                     : (noAlbum ? "single" : "");
 
                 var album = NewAlbum(albumName, albumArtists, trackArtists);
@@ -574,7 +596,16 @@ namespace Melon.LocalClasses
                 // Same key, or (for albums stored before) the same name sharing an album artist.
                 if (!albums.TryGetValue(group.Key, out var found) && albumsByName.TryGetValue(proto.Name ?? "", out var sameName))
                 {
-                    lock (sameName) found = sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Any(y => albumArtistNames.Contains(y.Name)));
+                    lock (sameName)
+                    {
+                        found = sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Any(y => albumArtistNames.Contains(y.Name)));
+                        // Older scans filed albums with no album artist tag under "Unknown Artist"; they now go under the
+                        // track artist. Take the old album over (its id, plays and ratings) instead of starting a new one.
+                        var unknown = StateManager.StringsManager.GetString("UnknownArtistStatus");
+                        found ??= sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Count > 0
+                                                                && x.AlbumArtists.All(y => y.Name == unknown)
+                                                                && !albumArtistNames.Contains(unknown));
+                    }
                 }
 
                 var album = found ?? NewAlbum(proto.Name, albumArtistNames, new List<string>());
@@ -597,7 +628,7 @@ namespace Melon.LocalClasses
                 var inferred = ScannerInference.ReleaseType(proto.Name, albumArtistNames, sTracks.Count, length);
                 // The stored type stands (it came from tags, or from api/update/album, which writes the tags too) unless
                 // it was this scan's own guess from an earlier chunk, or a size guess for an album that has since grown.
-                string stored = found?.ReleaseType ?? "";
+                string stored = ScannerInference.NormalizeReleaseType(found?.ReleaseType); // older scans kept the raw tag
                 bool storedIsStale = found != null && (guessedThisScan.Contains(found._id)
                                      || (found.TotalTracks != sTracks.Count && stored is "single" or "ep" or "album"));
                 if (storedIsStale || string.IsNullOrWhiteSpace(stored)) stored = "";
@@ -681,7 +712,9 @@ namespace Melon.LocalClasses
             var AlbumCollection = NewMelonDB.GetCollection<Album>("Albums");
             var TracksCollection = NewMelonDB.GetCollection<Track>("Tracks");
 
-            var tracksToDelete = tracks.Values.Where(t => !File.Exists(t.Path)).ToList();
+            // The walk already listed every file; only ask the disk about tracks it didn't see (a path stored with other
+            // slashes or casing still counts as present if the file is there).
+            var tracksToDelete = tracks.Values.Where(t => !WalkSeen.Contains(NormalizePath(t.Path)) && !File.Exists(t.Path)).ToList();
 
             ScannedFiles = 0;
             FoundFiles = tracks.Count();
@@ -715,6 +748,29 @@ namespace Melon.LocalClasses
 
            
         }
+        /// <summary>
+        /// Albums no track points to and artists nothing points to. A rescan that moves tracks to another album (an old
+        /// "Unknown Album" split into singles, an album artist fixed in the tags) used to leave the old documents behind.
+        /// </summary>
+        private static void SweepOrphans()
+        {
+            var usedAlbums = tracksCollection.Distinct<string>("Album._id", Builders<Track>.Filter.Empty).ToList().ToHashSet();
+            var orphanAlbums = albumsCollection.Find(Builders<Album>.Filter.Nin(a => a._id, usedAlbums)).Project(a => a._id).ToList();
+            if (orphanAlbums.Count > 0) albumsCollection.DeleteMany(Builders<Album>.Filter.In(a => a._id, orphanAlbums));
+
+            var usedArtists = tracksCollection.Distinct<string>("TrackArtists._id", Builders<Track>.Filter.Empty).ToList()
+                .Concat(albumsCollection.Distinct<string>("AlbumArtists._id", Builders<Album>.Filter.Empty).ToList())
+                .Concat(albumsCollection.Distinct<string>("ContributingArtists._id", Builders<Album>.Filter.Empty).ToList())
+                .ToHashSet();
+            var orphanArtists = artistsCollection.Find(Builders<Artist>.Filter.Nin(a => a._id, usedArtists)).Project(a => a._id).ToList();
+            if (orphanArtists.Count > 0)
+            {
+                artistsCollection.DeleteMany(Builders<Artist>.Filter.In(a => a._id, orphanArtists));
+                artistsCollection.UpdateMany(Builders<Artist>.Filter.Empty,
+                    Builders<Artist>.Update.PullFilter(a => a.ConnectedArtists, Builders<DbLink>.Filter.In(l => l._id, orphanArtists)));
+            }
+        }
+
         public static void UpdateCollections()
         {
             var NewMelonDB = StateManager.DbClient.GetDatabase("Melon");

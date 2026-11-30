@@ -64,4 +64,30 @@ public static class ScannerInference
         var stripped = Regex.Replace(name, @"^\s*(\d{1,2}\s*[-.]\s*)?\d{1,3}\s*[-._)]*\s+", "");
         return string.IsNullOrWhiteSpace(stripped) ? name : stripped.Trim();
     }
+
+    /// <summary>
+    /// A RELEASETYPE tag in the names the scanner uses. Taggers write MusicBrainz's "primary;secondary" form
+    /// ("album;compilation", "album;live", "single;remix") in any case ("Single", "DJ Mix"). The secondary type says more
+    /// than "album", so it wins: "album;live" is "live". Types outside the scanner's set are kept, lower-cased.
+    /// </summary>
+    public static string NormalizeReleaseType(string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return "";
+        var parts = tag.ToLowerInvariant().Split(new[] { ';', '/', ',', '\0' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                       .Select(p => p switch
+                       {
+                           "dj mix" or "dj-mix" or "djmix" or "dj set" => "dj-mix",
+                           "ost" or "original soundtrack" => "soundtrack",
+                           "remixes" => "remix",
+                           "e.p." => "ep",
+                           _ => p,
+                       }).ToList();
+        if (parts.Count == 0) return "";
+        foreach (var preferred in new[] { "live", "dj-mix", "soundtrack", "remix", "compilation" })
+            if (parts.Contains(preferred)) return preferred;
+        // "mixtape/street" was split on the slash above; put it back together.
+        if (parts.Count >= 2 && parts[^2] == "mixtape" && parts[^1] == "street") return "mixtape/street";
+        var secondary = parts.Skip(1).FirstOrDefault(p => p is not ("album" or "single" or "ep" or "other"));
+        return secondary ?? parts[0];
+    }
 }
