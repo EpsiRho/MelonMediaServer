@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="darkreader-lock" />
+    <title>Chapters API Docs</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.css">
+</head>
+
+<script>hljs.highlightAll();</script>
+
+  <body>
+    <div class="container">
+    <div id="sidebar-placeholder"></div>
+    <div class="content">
+      <h1 id="chapters-apis-documentation">Chapters APIs Documentation</h1>
+      <p>
+        A track's chapters on their own. Saving chapters used to mean sending the whole track to
+        <code>/api/update/track</code>; these endpoints read and replace just the chapter list. Servers with them list
+        <code>chapters</code> in <code>/api/search/features</code>.
+      </p>
+      <h2 id="controller-route-api-chapters">Controller Route: <code>/api/chapters</code></h2>
+      <hr />
+      <h3 id="summary-of-endpoints">Summary of Endpoints</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Endpoint</th>
+            <th>Method</th>
+            <th>Description</th>
+            <th>Authorization</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>/api/chapters</code></td>
+            <td>GET</td>
+            <td>A track's chapters, in time order.</td>
+            <td>Admin, User, Pass</td>
+          </tr>
+          <tr>
+            <td><code>/api/chapters</code></td>
+            <td>PUT</td>
+            <td>Replace a track's chapters.</td>
+            <td>Admin</td>
+          </tr>
+        </tbody>
+      </table>
+      <hr />
+      <h3 id="get-chapters">Get Chapters</h3>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li><strong>id</strong> (string, required): The track ID.</li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: A list of <code>Chapter</code> objects (<code>_id</code>, <code>Title</code>,
+          <code>Description</code>, <code>Timestamp</code> as <code>"hh:mm:ss.fff"</code>), earliest first. Empty if the
+          track has none.</li>
+        <li><strong>404 Not Found</strong>: The track doesn't exist.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/chapters?id=66bc9a9cab7ba419497e616c"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
+        </code></pre>
+      <hr />
+      <h3 id="replace-chapters">Replace Chapters</h3>
+      <p>
+        Replaces the whole chapter list; send an empty list to clear it. The server sorts the chapters by time, gives an
+        id to any without one, and writes them into the file's tags when the format supports chapters (MP3, M4A/M4B,
+        FLAC, Ogg), each running until the next one starts. The database is updated even when the file can't be, and
+        the response says which happened.
+      </p>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li><strong>id</strong> (string, required, query): The track ID.</li>
+        <li><strong>body</strong> (JSON list, required): The chapters. Up to 1000; timestamps 0 or later.</li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: <code>{ "chapters": [...], "fileUpdated": true }</code>, with the chapters as saved.</li>
+        <li><strong>400 Bad Request</strong>: No body, more than 1000 chapters, or a negative timestamp.</li>
+        <li><strong>404 Not Found</strong>: The track doesn't exist.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">PUT</span> <span class="hljs-string">"https://your-melon-server.com/api/chapters?id=66bc9a9cab7ba419497e616c"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
+             -H <span class="hljs-string">"Content-Type: application/json"</span> \
+             -d <span class="hljs-string">'[{"Title":"Intro","Timestamp":"00:00:00"},{"Title":"The drop","Timestamp":"00:02:31.500"}]'</span>
+        </code></pre>
+    </div>
+    </div>
+    <script src="/sidebar.js"></script>
+  </body>
+</html>

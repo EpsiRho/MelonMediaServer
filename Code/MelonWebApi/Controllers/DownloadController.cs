@@ -57,7 +57,7 @@ namespace MelonWebApi.Controllers
                 case "oga":
                     return "audio/ogg";
                 case "opus":
-                    return "audio/opus";
+                    return "audio/ogg; codecs=opus";
                 case "aac":
                     return "audio/aac";
                 case "aif":
@@ -131,10 +131,14 @@ namespace MelonWebApi.Controllers
                 FileDownloadName = filename
             };
         }
-        /// <summary>The track as MP3 at <paramref name="transcodeBitrate"/> kbps, with the EQ filter <paramref name="eq"/> applied when given.</summary>
+        /// <summary>
+        /// The track re-encoded at <paramref name="transcodeBitrate"/> kbps, with the EQ filter <paramref name="eq"/> applied
+        /// when given. <paramref name="format"/> is "mp3" (default, 32-320 kbps) or "opus" (Ogg Opus, 16-256 kbps, default
+        /// 128): Opus sounds about as good as MP3 at roughly half the bitrate, for metered or slow connections.
+        /// </summary>
         [Authorize(Roles = "Admin,User")]
         [HttpGet("track-transcode")]
-        public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 256, string eq = null)
+        public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -142,8 +146,16 @@ namespace MelonWebApi.Controllers
             var args = new WebApiEventArgs("api/download/track-transcode", curId, new Dictionary<string, object>()
             {
                 { "id", id },
-                { "eq", eq }
+                { "eq", eq },
+                { "format", format }
             });
+
+            format = (format ?? "mp3").Trim().ToLowerInvariant();
+            if (format != "mp3" && format != "opus")
+            {
+                args.SendEvent("Unsupported transcode format", 400, Program.mWebApi);
+                return BadRequest("format must be mp3 or opus.");
+            }
 
             var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
             var mongoDatabase = mongoClient.GetDatabase("Melon");
@@ -169,35 +181,43 @@ namespace MelonWebApi.Controllers
                 eqSettings = EqFilters.ToSettings(filter);
             }
 
-            FileStream fileStream = new FileStream(track.Path, FileMode.Open, FileAccess.Read);
-
-            if (fileStream == null)
+            if (!System.IO.File.Exists(track.Path))
             {
                 args.SendEvent("Track file not found", 404, Program.mWebApi);
                 return NotFound();
             }
 
-            string filename = Path.GetFileName(track.Path);
-            var split = filename.Split(".");
-            filename = filename.Replace(split[split.Length - 1], "mp3");
+            // Only the extension changes ("Love.mp3.flac" used to become "Love.flac.flac" -> "Love.mp3.mp3").
+            string filename = Path.ChangeExtension(Path.GetFileName(track.Path), format == "opus" ? "opus" : "mp3");
 
-            fileStream.Dispose();
-            if (transcodeBitrate < 32 || transcodeBitrate > 320) transcodeBitrate = 256;
+            if (format == "opus")
+            {
+                if (transcodeBitrate == 0) transcodeBitrate = 128;
+                transcodeBitrate = Math.Clamp(transcodeBitrate, 16, 256);
+            }
+            else if (transcodeBitrate < 32 || transcodeBitrate > 320) transcodeBitrate = 256;
 
             // Encode once into a cache file and serve that with range support. Media players (Windows Media Foundation,
             // browsers) issue several Range requests per track; previously each one re-encoded the whole file in
             // memory before sending a byte, which could stall playback start for many seconds under load.
             string cached;
-            try { cached = await TranscodeCache.GetAsync(track._id, track.Path, transcodeBitrate, eqSettings, HttpContext.RequestAborted); }
+            try { cached = await TranscodeCache.GetAsync(track._id, track.Path, transcodeBitrate, eqSettings, format, HttpContext.RequestAborted); }
             catch (OperationCanceledException) { return new EmptyResult(); }
-            catch (Exception)
+            catch (InvalidOperationException ex) when (ex.Message.Contains("ffmpeg", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("ffprobe", StringComparison.OrdinalIgnoreCase))
             {
+                // This format needs FFmpeg to decode (Ogg/Opus on Windows, everything on Linux/macOS) and it isn't installed.
+                args.SendEvent("Transcode needs FFmpeg", 501, Program.mWebApi);
+                return StatusCode(501, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Transcode failed for {TrackId}", track._id);
                 args.SendEvent("Transcode failed", 500, Program.mWebApi);
                 return StatusCode(500, "Transcode failed");
             }
 
             args.SendEvent("Track file sent", 200, Program.mWebApi);
-            return new FileStreamResult(new FileStream(cached, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true), "audio/mpeg")
+            return new FileStreamResult(new FileStream(cached, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true), format == "opus" ? "audio/ogg; codecs=opus" : "audio/mpeg")
             {
                 EnableRangeProcessing = true,
                 FileDownloadName = filename
@@ -340,26 +360,24 @@ namespace MelonWebApi.Controllers
                 }
             }
 
-            // Otherwise, get album art by track, using index on that track
+            // Otherwise, the first track (in disc/track order) with embedded art, using index on that track
             var filter = Builders<Track>.Filter.Eq(x => x.Album._id, album._id);
             var trackDocs = TCollection.Find(filter).SortBy(track => track.Disc).ThenBy(track => track.Position).ToList();
 
             foreach (var track in trackDocs)
             {
-                var tFilter = Builders<Track>.Filter.Eq(x => x._id, track._id);
-                var found = TCollection.Find(tFilter).FirstOrDefault();
-
-
-                ATL.Track file = null;
                 try
                 {
-                    file = new ATL.Track(found.Path);
-                    if(file.EmbeddedPictures.Count == 0)
+                    var file = new ATL.Track(track.Path);
+                    var pictures = file.EmbeddedPictures;
+                    if (pictures == null || pictures.Count == 0)
                     {
                         continue;
                     }
-                    index = index == -1 ? found.TrackArtDefault : index;
-                    var pic = file.EmbeddedPictures[index];
+                    // Each track gets its own index: one track's default used to leak into the next and miss its art.
+                    int pick = index == -1 ? track.TrackArtDefault : index;
+                    if (pick < 0 || pick >= pictures.Count) pick = 0;
+                    var pic = pictures[pick];
                     args.SendEvent("Album artwork sent", 200, Program.mWebApi);
                     return await Art(pic.PictureData, pic.MimeType, size);
                 }
@@ -369,8 +387,47 @@ namespace MelonWebApi.Controllers
                 }
             }
 
+            // No embedded art anywhere: a cover image next to the files ("cover.jpg", "folder.png", ...), as most rips have.
+            foreach (var dir in trackDocs.Select(t => Path.GetDirectoryName(t.Path)).Where(d => !string.IsNullOrEmpty(d)).Distinct())
+            {
+                var cover = FolderCover(dir);
+                if (cover == null) continue;
+                try
+                {
+                    var bytes = await System.IO.File.ReadAllBytesAsync(cover);
+                    var ext = Path.GetExtension(cover).TrimStart('.').ToLowerInvariant();
+                    args.SendEvent("Album folder artwork sent", 200, Program.mWebApi);
+                    return await Art(bytes, ext == "jpg" ? "image/jpeg" : $"image/{ext}", size);
+                }
+                catch (Exception)
+                {
+
+                }
+            }
+
             args.SendEvent("Default artwork sent", 200, Program.mWebApi);
             return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
+        }
+
+        private static readonly string[] CoverNames = { "cover", "folder", "front", "album", "albumart", "albumartlarge" };
+        private static readonly string[] CoverExtensions = { ".jpg", ".jpeg", ".png", ".webp", ".bmp" };
+
+        /// <summary>The usual cover image in a folder, matched without regard to case; then any lone image there.</summary>
+        internal static string FolderCover(string dir)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return null;
+                var images = Directory.EnumerateFiles(dir).Where(f => CoverExtensions.Contains(Path.GetExtension(f).ToLowerInvariant())).ToList();
+                foreach (var name in CoverNames)
+                {
+                    var hit = images.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Equals(name, StringComparison.OrdinalIgnoreCase));
+                    if (hit != null) return hit;
+                }
+                return images.Count == 1 ? images[0] : null;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-pfp")]
@@ -554,23 +611,25 @@ namespace MelonWebApi.Controllers
             }
         }
     }
-    /// <summary>Per-track MP3 transcode cache (one encode per id+bitrate+EQ, shared by concurrent requests, LRU-trimmed).</summary>
+    /// <summary>Per-track transcode cache (one encode per id+format+bitrate+EQ, shared by concurrent requests, LRU-trimmed).</summary>
     internal static class TranscodeCache
     {
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> _inflight = new();
         private static readonly string Dir = Path.Combine(Path.GetTempPath(), "MelonTranscodes");
         private const long MaxBytes = 2L * 1024 * 1024 * 1024;
 
-        public static async Task<string> GetAsync(string id, string sourcePath, int kbps, Nova.Dsp.EqualizerSettings eq, CancellationToken ct)
+        public static async Task<string> GetAsync(string id, string sourcePath, int kbps, Nova.Dsp.EqualizerSettings eq, string format, CancellationToken ct)
         {
             Directory.CreateDirectory(Dir);
             var stamp = File.GetLastWriteTimeUtc(sourcePath).Ticks;
             // The EQ part is a hash of the filter's sound settings, so editing a filter gets a fresh encode.
             var eqKey = eq == null ? "" : "_eq" + EqFilters.Fingerprint(eq);
             // "_g": encodes from before the gapless header was written are left for Trim to clear, not served.
-            var dest = Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_g.mp3");
+            var dest = format == "opus"
+                ? Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}.opus")
+                : Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_g.mp3");
             if (File.Exists(dest)) { try { File.SetLastAccessTimeUtc(dest, DateTime.UtcNow); } catch { } return dest; }
-            var lazy = _inflight.GetOrAdd(dest, d => new Lazy<Task<string>>(() => Task.Run(() => Encode(sourcePath, d, kbps, eq))));
+            var lazy = _inflight.GetOrAdd(dest, d => new Lazy<Task<string>>(() => Task.Run(() => format == "opus" ? EncodeOpus(sourcePath, d, kbps, eq) : Encode(sourcePath, d, kbps, eq))));
             try { return await lazy.Value.WaitAsync(ct); }
             finally { if (lazy.Value.IsCompleted) _inflight.TryRemove(dest, out _); }
         }
@@ -580,12 +639,13 @@ namespace MelonWebApi.Controllers
             var part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
             try
             {
-                using (var reader = AudioFiles.OpenReader(sourcePath))
+                using (var reader = AudioFiles.OpenDecoder(sourcePath))
                 {
                     // LAME refuses input above 48 kHz outright (not just output), so hi-res sources are resampled first.
                     int rate = Mp3Rate(reader.WaveFormat.SampleRate);
                     // EQ runs at the source rate, before any resampling.
-                    ISampleProvider source = eq == null ? reader : new Services.EqSampleProvider(reader, eq);
+                    ISampleProvider samples = reader as ISampleProvider ?? reader.ToSampleProvider();
+                    ISampleProvider source = eq == null ? samples : new Services.EqSampleProvider(samples, eq);
                     IWaveProvider input = rate == reader.WaveFormat.SampleRate
                         ? (eq == null ? reader : source.ToWaveProvider())
                         : new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(source, rate).ToWaveProvider();
@@ -611,6 +671,81 @@ namespace MelonWebApi.Controllers
         }
 
         /// <summary>
+        /// Ogg Opus at <paramref name="kbps"/>. Opus runs at 48 kHz, so other rates are resampled; more than two channels
+        /// are folded down to stereo (front left/right plus half the centre), which is what a phone on mobile data plays.
+        /// </summary>
+        private static string EncodeOpus(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq)
+        {
+            var part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
+            try
+            {
+                using (var reader = AudioFiles.OpenDecoder(sourcePath))
+                {
+                    ISampleProvider source = reader as ISampleProvider ?? reader.ToSampleProvider();
+                    if (eq != null) source = new Services.EqSampleProvider(source, eq);
+                    if (source.WaveFormat.Channels > 2) source = new StereoFold(source);
+                    if (source.WaveFormat.SampleRate != 48000) source = new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(source, 48000);
+                    int channels = source.WaveFormat.Channels;
+
+                    var encoder = Concentus.OpusCodecFactory.CreateEncoder(48000, channels, OpusApplication.OPUS_APPLICATION_AUDIO);
+                    encoder.Bitrate = kbps * 1000;
+                    encoder.Complexity = 10;
+                    encoder.UseVBR = true;
+                    encoder.SignalType = OpusSignal.OPUS_SIGNAL_MUSIC;
+
+                    using var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
+                    var tags = new OpusTags();
+                    tags.Fields["ENCODER"] = "Melon";
+                    var ogg = new OpusOggWriteStream(encoder, fs, tags, 48000, 5, true);
+                    var buffer = new float[48000 / 10 * channels]; // 100 ms
+                    int read;
+                    while ((read = source.Read(buffer, 0, buffer.Length)) > 0) ogg.WriteSamples(buffer, 0, read / channels);
+                    ogg.Finish();
+                }
+                File.Move(part, dest, true);
+            }
+            catch
+            {
+                try { File.Delete(part); } catch { }
+                throw;
+            }
+            _ = Task.Run(Trim);
+            return dest;
+        }
+
+        /// <summary>Surround to stereo: L + 0.7 C (+ 0.5 side/rear L), R likewise, for the usual WAVE channel order.</summary>
+        private sealed class StereoFold : ISampleProvider
+        {
+            private readonly ISampleProvider _source;
+            private readonly int _in;
+            private float[] _buffer = Array.Empty<float>();
+            public StereoFold(ISampleProvider source)
+            {
+                _source = source;
+                _in = source.WaveFormat.Channels;
+                WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(source.WaveFormat.SampleRate, 2);
+            }
+            public WaveFormat WaveFormat { get; }
+            public int Read(float[] buffer, int offset, int count)
+            {
+                int frames = count / 2;
+                if (_buffer.Length < frames * _in) _buffer = new float[frames * _in];
+                int got = _source.Read(_buffer, 0, frames * _in) / _in;
+                for (int f = 0; f < got; f++)
+                {
+                    int b = f * _in;
+                    float l = _buffer[b], r = _buffer[b + 1];
+                    if (_in >= 3) { l += 0.7f * _buffer[b + 2]; r += 0.7f * _buffer[b + 2]; }
+                    if (_in >= 6) { l += 0.5f * _buffer[b + 4]; r += 0.5f * _buffer[b + 5]; }
+                    else if (_in >= 5) { l += 0.5f * _buffer[b + 3]; r += 0.5f * _buffer[b + 4]; }
+                    buffer[offset + f * 2] = Math.Clamp(l * 0.6f, -1f, 1f);
+                    buffer[offset + f * 2 + 1] = Math.Clamp(r * 0.6f, -1f, 1f);
+                }
+                return got * 2;
+            }
+        }
+
+        /// <summary>
         /// MP3 tops out at 48 kHz, and LAME rejects hi-res input (88.2 / 96 / 192 kHz FLAC), which made every such
         /// transcode fail, so those tracks never played at an MP3 quality setting. Resample to the nearest rate MP3 allows, keeping the 44.1 kHz family together (88.2 / 176.4 → 44.1).
         /// </summary>
@@ -626,7 +761,7 @@ namespace MelonWebApi.Controllers
         {
             try
             {
-                var files = new DirectoryInfo(Dir).EnumerateFiles("*.mp3").OrderBy(f => f.LastAccessTimeUtc).ToList();
+                var files = new DirectoryInfo(Dir).EnumerateFiles().Where(f => f.Extension is ".mp3" or ".opus").OrderBy(f => f.LastAccessTimeUtc).ToList();
                 long total = files.Sum(f => f.Length);
                 foreach (var f in files)
                 {

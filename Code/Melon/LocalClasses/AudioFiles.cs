@@ -29,6 +29,23 @@ public static class AudioFiles
     /// <summary>A replacement for NAudio's AudioFileReader that also opens FLACs with oversized metadata.</summary>
     public static AudioReader OpenReader(string path) => new(path);
 
+    /// <summary>
+    /// Opens a track for one front-to-back decode (transcoding). Windows uses Media Foundation, which can't open Ogg
+    /// Vorbis or Opus without an optional Store extension; those, and every file on Linux and macOS, go through FFmpeg.
+    /// Float samples either way.
+    /// </summary>
+    public static WaveStream OpenDecoder(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return OpenVisualReader(path);
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is ".ogg" or ".oga" or ".opus" or ".ape" or ".wv") return new FfmpegAudioReader(path);
+        try { return OpenReader(path); }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidDataException or FormatException or ArgumentException)
+        {
+            return new FfmpegAudioReader(path);
+        }
+    }
+
     /// <summary>Opens a track for sequential analysis and reports its decoded PCM length.</summary>
     public static WaveStream OpenVisualReader(string path)
     {

@@ -89,14 +89,102 @@ namespace MelonWebApi.Controllers
             args.SendEvent("Sent play to external device", 200, Program.mWebApi);
             return new ObjectResult("Request Sent") { StatusCode = 200 };
         }
-        [Authorize(Roles = "Admin,User")]
-        [HttpGet("pause-external")]
-        public ObjectResult PauseDevice(string deviceName)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
+        private string CurrentUserId() => ((ClaimsIdentity)User.Identity).Claims
                         .Where(c => c.Type == ClaimTypes.UserData)
                         .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/stream/play-external", curId, new Dictionary<string, object>()
+
+        /// <summary>
+        /// Pauses a device. A device that sent "SET FEATURES:paused" gets "SET PAUSED:true", which is idempotent:
+        /// pausing a paused device does nothing. Older devices only know the toggle "PAUSE", so they get that, and the
+        /// response says it toggled. <c>paused=false</c> resumes (same as resume-external).
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("pause-external")]
+        public ObjectResult PauseDevice(string deviceName, bool paused = true) => SendPaused("api/stream/pause-external", deviceName, paused);
+
+        /// <summary>Resumes playback on a device; same rules as <see cref="PauseDevice"/>.</summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("resume-external")]
+        public ObjectResult ResumeDevice(string deviceName) => SendPaused("api/stream/resume-external", deviceName, false);
+
+        /// <summary>Flips play/pause on a device, whatever it is doing now (the original PAUSE behavior).</summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("toggle-external")]
+        public ObjectResult ToggleDevice(string deviceName) => SendPaused("api/stream/toggle-external", deviceName, null);
+
+        private ObjectResult SendPaused(string route, string deviceName, bool? paused)
+        {
+            var curId = CurrentUserId();
+            var args = new WebApiEventArgs(route, curId, new Dictionary<string, object>()
+            {
+                { "deviceName", deviceName },
+                { "paused", paused }
+            });
+
+            var wss = StreamManager.GetDevice(deviceName, curId);
+            if (wss == null)
+            {
+                args.SendEvent("Device Not Found", 404, Program.mWebApi);
+                return new ObjectResult("Device Not Found") { StatusCode = 404 };
+            }
+            if (paused == null || !wss.Features.Contains("paused"))
+            {
+                StreamManager.WriteToSocket(wss.Socket, "PAUSE");
+                args.SendEvent("Sent pause toggle to external device", 200, Program.mWebApi);
+                return new ObjectResult(paused == null ? "Request Sent" : "Request Sent (toggled: the device does not support explicit play/pause)") { StatusCode = 200 };
+            }
+            StreamManager.WriteToSocket(wss.Socket, $"SET PAUSED:{(paused.Value ? "true" : "false")}");
+            args.SendEvent(paused.Value ? "Sent pause to external device" : "Sent resume to external device", 200, Program.mWebApi);
+            return new ObjectResult("Request Sent") { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// Moves a device's playback to <paramref name="position"/> milliseconds into the current track ("SEEK:ms").
+        /// Only devices that sent "SET FEATURES:seek" get it; others answer 409.
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("seek-external")]
+        public ObjectResult SeekDevice(string deviceName, long position)
+        {
+            var curId = CurrentUserId();
+            var args = new WebApiEventArgs("api/stream/seek-external", curId, new Dictionary<string, object>()
+            {
+                { "deviceName", deviceName },
+                { "position", position }
+            });
+
+            var wss = StreamManager.GetDevice(deviceName, curId);
+            if (wss == null)
+            {
+                args.SendEvent("Device Not Found", 404, Program.mWebApi);
+                return new ObjectResult("Device Not Found") { StatusCode = 404 };
+            }
+            if (position < 0)
+            {
+                args.SendEvent("Invalid position", 400, Program.mWebApi);
+                return new ObjectResult("Position must be 0 or more milliseconds") { StatusCode = 400 };
+            }
+            if (!wss.Features.Contains("seek"))
+            {
+                args.SendEvent("Device does not support seek", 409, Program.mWebApi);
+                return new ObjectResult("Device does not support seek") { StatusCode = 409 };
+            }
+            StreamManager.WriteToSocket(wss.Socket, $"SEEK:{position}");
+            args.SendEvent("Sent seek to external device", 200, Program.mWebApi);
+            return new ObjectResult("Request Sent") { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// The last playback state a device reported (its own "SET STATE:" JSON, untouched), when it arrived, its queue
+        /// and which extra commands it supports. For live updates, watch it over the socket ("WATCH DEVICE:name")
+        /// instead of polling this.
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("state-external")]
+        public ObjectResult DeviceState(string deviceName)
+        {
+            var curId = CurrentUserId();
+            var args = new WebApiEventArgs("api/stream/state-external", curId, new Dictionary<string, object>()
             {
                 { "deviceName", deviceName }
             });
@@ -107,9 +195,21 @@ namespace MelonWebApi.Controllers
                 args.SendEvent("Device Not Found", 404, Program.mWebApi);
                 return new ObjectResult("Device Not Found") { StatusCode = 404 };
             }
-            StreamManager.WriteToSocket(wss.Socket, $"PAUSE");
-            args.SendEvent("Sent pause to external device", 200, Program.mWebApi);
-            return new ObjectResult("Request Sent") { StatusCode = 200 };
+            object state = null;
+            if (!string.IsNullOrEmpty(wss.StateJson))
+            {
+                try { state = Newtonsoft.Json.Linq.JToken.Parse(wss.StateJson); }
+                catch (Newtonsoft.Json.JsonException) { state = wss.StateJson; }
+            }
+            args.SendEvent("Sent external device state", 200, Program.mWebApi);
+            return new ObjectResult(new
+            {
+                deviceName = wss.DeviceName,
+                currentQueue = wss.CurrentQueue,
+                state,
+                stateUpdated = string.IsNullOrEmpty(wss.StateJson) ? (DateTime?)null : wss.StateUpdated,
+                features = wss.Features.OrderBy(f => f).ToList(),
+            }) { StatusCode = 200 };
         }
         [Authorize(Roles = "Admin,User")]
         [HttpGet("skip-external")]
@@ -118,7 +218,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                         .Where(c => c.Type == ClaimTypes.UserData)
                         .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/stream/play-external", curId, new Dictionary<string, object>()
+            var args = new WebApiEventArgs("api/stream/skip-external", curId, new Dictionary<string, object>()
             {
                 { "deviceName", deviceName }
             });
@@ -162,7 +262,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                         .Where(c => c.Type == ClaimTypes.UserData)
                         .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/stream/rewind-external", curId, new Dictionary<string, object>()
+            var args = new WebApiEventArgs("api/stream/volume-external", curId, new Dictionary<string, object>()
             {
                 { "deviceName", deviceName },
                 { "volume", volume },

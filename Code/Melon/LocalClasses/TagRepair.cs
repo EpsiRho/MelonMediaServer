@@ -11,7 +11,7 @@ namespace Melon.LocalClasses
     /// carry a malformed atom (for example an empty <c>cprt</c> copyright box) that makes ATL stop reading the
     /// MP4 tag list early, losing every tag after it, including <c>trkn</c> and <c>disk</c>.
     /// When a number comes back as 0 this tries, in order: reading the MP4 atoms directly, the file name
-    /// ("04. Title", "1-04 Title"), and the folder name ("CD2", "Disc 2"). Discs default to 1.
+    /// ("04. Title", "1-04 Title"), and the folder name ("CD2", "Disc 2"). Discs and tracks default to 1.
     /// </remarks>
     public static class TagRepair
     {
@@ -60,7 +60,7 @@ namespace Melon.LocalClasses
                 }
             }
 
-            if (track < 0) track = 0;
+            if (track <= 0) track = 1; // an untagged, unnumbered file is the first (or only) track
             if (disc <= 0) disc = 1;
             if (discTotal < disc) discTotal = disc;
             if (trackTotal < 0) trackTotal = 0;

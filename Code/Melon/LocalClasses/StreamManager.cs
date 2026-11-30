@@ -121,6 +121,7 @@ namespace Melon.LocalClasses
                 {
                     // The controlled device's playback state, passed straight through to whoever is controlling it.
                     wss.StateJson = message.Substring("SET STATE:".Length);
+                    wss.StateUpdated = DateTime.UtcNow;
                     if (!string.IsNullOrEmpty(wss.DeviceName))
                     {
                         foreach (var w in Watchers(wss))
@@ -153,6 +154,14 @@ namespace Melon.LocalClasses
                     var previous = wss.Watching;
                     wss.Watching = null;
                     if (!string.IsNullOrEmpty(previous)) NotifyWatchers(previous);
+                }
+                else if (message.StartsWith("SET FEATURES:"))
+                {
+                    // e.g. "SET FEATURES:paused,seek": commands beyond the original set this device handles.
+                    var list = message.Substring("SET FEATURES:".Length).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                                      .Where(f => f.Length <= 32).Take(32);
+                    wss.Features = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
+                    WriteToSocket(wss.Socket, "FEATURES:" + string.Join(",", wss.Features));
                 }
                 else if (message == "PONG")
                 {

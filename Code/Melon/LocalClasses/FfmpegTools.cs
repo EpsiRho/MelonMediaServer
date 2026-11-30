@@ -17,6 +17,9 @@ internal static class FfmpegTools
             if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory)) continue;
             var candidate = Path.Combine(directory, executable);
             if (IsExecutable(candidate)) return candidate;
+            // Windows binaries carry .exe; "ffprobe" alone was never found there.
+            if (OperatingSystem.IsWindows() && !executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && IsExecutable(candidate + ".exe"))
+                return candidate + ".exe";
         }
 
         return null;

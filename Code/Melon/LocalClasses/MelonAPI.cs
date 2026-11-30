@@ -309,6 +309,29 @@ namespace Melon.LocalClasses
 
             return null;
         }
+        /// <summary>
+        /// Splits a "Property;Type;Value" filter. The value is everything after the second ';', so values may contain
+        /// ';' as-is; "\;" is also accepted for clients that escape it, and "\\" for a literal backslash.
+        /// </summary>
+        public static bool TryParseFilter(string filter, out string property, out string type, out string value)
+        {
+            property = type = value = null;
+            if (string.IsNullOrEmpty(filter)) return false;
+            var parts = filter.Split(';', 3);
+            if (parts.Length < 3) return false;
+            property = parts[0];
+            type = parts[1];
+            var raw = parts[2];
+            if (raw.IndexOf('\\') < 0) { value = raw; return true; }
+            var sb = new StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length; i++)
+            {
+                if (raw[i] == '\\' && i + 1 < raw.Length && (raw[i + 1] == ';' || raw[i + 1] == '\\')) { sb.Append(raw[++i]); continue; }
+                sb.Append(raw[i]);
+            }
+            value = sb.ToString();
+            return true;
+        }
         private static bool IsUserStat(string property) =>
             property.Contains("PlayCounts") || property.Contains("SkipCounts") || property.Contains("Ratings");
 
@@ -365,9 +388,8 @@ namespace Melon.LocalClasses
             List<FilterDefinition<Track>> AndDefs = new List<FilterDefinition<Track>>();
             foreach (var filter in AndFilters)
             {
-                string property = filter.Split(";")[0];
-                string type = filter.Split(";")[1];
-                object value = filter.Split(";")[2];
+                if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
+                object value = parsedValue;
 
                 if (IsUserStat(property))
                 {
@@ -444,9 +466,8 @@ namespace Melon.LocalClasses
             List<FilterDefinition<Track>> OrDefs = new List<FilterDefinition<Track>>();
             foreach (var filter in OrFilters)
             {
-                string property = filter.Split(";")[0];
-                string type = filter.Split(";")[1];
-                object value = filter.Split(";")[2];
+                if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
+                object value = parsedValue;
 
                 if (IsUserStat(property))
                 {
@@ -718,9 +739,8 @@ namespace Melon.LocalClasses
             List<FilterDefinition<Album>> AndDefs = new List<FilterDefinition<Album>>();
             foreach (var filter in AndFilters)
             {
-                string property = filter.Split(";")[0];
-                string type = filter.Split(";")[1];
-                object value = filter.Split(";")[2];
+                if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
+                object value = parsedValue;
 
                 if (IsUserStat(property))
                 {
@@ -810,9 +830,8 @@ namespace Melon.LocalClasses
             List<FilterDefinition<Album>> OrDefs = new List<FilterDefinition<Album>>();
             foreach (var filter in OrFilters)
             {
-                string property = filter.Split(";")[0];
-                string type = filter.Split(";")[1];
-                object value = filter.Split(";")[2];
+                if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
+                object value = parsedValue;
 
                 if (IsUserStat(property))
                 {
@@ -1076,9 +1095,8 @@ namespace Melon.LocalClasses
             List<FilterDefinition<Artist>> AndDefs = new List<FilterDefinition<Artist>>();
             foreach (var filter in AndFilters)
             {
-                string property = filter.Split(";")[0];
-                string type = filter.Split(";")[1];
-                object value = filter.Split(";")[2];
+                if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
+                object value = parsedValue;
 
                 if (IsUserStat(property))
                 {
@@ -1142,9 +1160,8 @@ namespace Melon.LocalClasses
             List<FilterDefinition<Artist>> OrDefs = new List<FilterDefinition<Artist>>();
             foreach (var filter in OrFilters)
             {
-                string property = filter.Split(";")[0];
-                string type = filter.Split(";")[1];
-                object value = filter.Split(";")[2];
+                if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
+                object value = parsedValue;
 
                 if (IsUserStat(property))
                 {

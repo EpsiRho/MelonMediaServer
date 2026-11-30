@@ -35,14 +35,14 @@ namespace MelonLib.API
             {
                 foreach (var f in andFilters)
                 {
-                    url += $"&andFilters={f}";
+                    url += $"&andFilters={Uri.EscapeDataString(f)}";
                 }
             }
             if (orFilters != null)
             {
                 foreach (var f in orFilters)
                 {
-                    url += $"&orFilters={f}";
+                    url += $"&orFilters={Uri.EscapeDataString(f)}";
                 }
             }
 
@@ -90,14 +90,14 @@ namespace MelonLib.API
             {
                 foreach (var f in andFilters)
                 {
-                    url += $"&andFilters={f}";
+                    url += $"&andFilters={Uri.EscapeDataString(f)}";
                 }
             }
             if (orFilters != null)
             {
                 foreach (var f in orFilters)
                 {
-                    url += $"&orFilters={f}";
+                    url += $"&orFilters={Uri.EscapeDataString(f)}";
                 }
             }
 
@@ -145,14 +145,14 @@ namespace MelonLib.API
             {
                 foreach (var f in andFilters)
                 {
-                    url += $"&andFilters={f}";
+                    url += $"&andFilters={Uri.EscapeDataString(f)}";
                 }
             }
             if (orFilters != null)
             {
                 foreach (var f in orFilters)
                 {
-                    url += $"&orFilters={f}";
+                    url += $"&orFilters={Uri.EscapeDataString(f)}";
                 }
             }
 

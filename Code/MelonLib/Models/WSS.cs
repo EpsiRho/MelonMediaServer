@@ -22,6 +22,13 @@ namespace Melon.Models
         public string StateJson { get; set; }
         /// <summary>Device this socket is controlling and wants state updates from ("WATCH DEVICE:name").</summary>
         public string Watching { get; set; }
+        /// <summary>When <see cref="StateJson"/> last arrived (UTC), so a controller can tell how fresh the position is.</summary>
+        public DateTime StateUpdated { get; set; }
+        /// <summary>
+        /// Commands this device said it understands ("SET FEATURES:paused,seek"). Empty for older clients, which only
+        /// know the toggle PAUSE, SKIP, REWIND, VOLUME and PLAY QUEUE.
+        /// </summary>
+        public HashSet<string> Features { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     }
 }

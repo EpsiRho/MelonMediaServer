@@ -73,6 +73,16 @@
         </tbody>
       </table>
       <hr />
+      <h3 id="filter-format">Filter Format</h3>
+      <p>
+        Each filter is <code>Property;Type;Value</code>, for example
+        <code>Genre;Eq;Rock</code>. Everything after the second <code>;</code> is the value, so a value can hold
+        <code>;</code> as-is: <code>Name;Contains;Love; Actually</code> searches for "Love; Actually". Clients that
+        escape it can send <code>\;</code> instead, and <code>\</code> for a literal backslash. URL-encode each
+        filter when building the query string. Servers that read values this way list
+        <code>filter-values-with-semicolons</code> in <code>/api/search/features</code>.
+      </p>
+      <hr />
       <h3 id="search-tracks">Search Tracks</h3>
       <p>
         Search for tracks based on a combination of AND and OR filters, with
