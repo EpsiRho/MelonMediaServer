@@ -26,6 +26,18 @@ namespace MelonWebApi.Controllers
         public List<ResponseTrack> Tracks { get; set; }
     }
 
+    /// <summary>The server's Artist of the Day: one artist, the same for every user and device all day.</summary>
+    public class ArtistOfTheDay
+    {
+        /// <summary>The server's local date the pick is for: yyyy-MM-dd.</summary>
+        public string Date { get; set; }
+        /// <summary>When the next artist replaces this one, in UTC.</summary>
+        public DateTime NextUtc { get; set; }
+        public ResponseArtist Artist { get; set; }
+        /// <summary>The artist's tracks, in an order that holds all day.</summary>
+        public List<ResponseTrack> Tracks { get; set; }
+    }
+
     /// <summary>
     /// Oracle Mixes. The pick comes from the <b>server's</b> local date, so everyone on the server sees the same mix
     /// whatever their time zone or device. A theme genre is drawn first (from genres with enough tracks to fill a
@@ -42,6 +54,10 @@ namespace MelonWebApi.Controllers
         private static readonly ConcurrentDictionary<string, (string Theme, List<string> Ids)> Picks = new();
         private static readonly SemaphoreSlim Picking = new(1, 1);
         private const int MaxTracks = 200;
+        // "artist:2026-12-01" -> the artist id picked that day ("" when the library has no artists).
+        private static readonly ConcurrentDictionary<string, string> ArtistPicks = new();
+        // An artist needs this many tracks to be picked, unless no artist has that many.
+        private const int ArtistMinTracks = 6;
 
         private string CurrentUser => ((ClaimsIdentity)User.Identity!).Claims
             .Where(c => c.Type == ClaimTypes.UserData).Select(c => c.Value).FirstOrDefault() ?? "";
@@ -92,6 +108,83 @@ namespace MelonWebApi.Controllers
 
             args.SendEvent("Oracle mix sent", 200, Program.mWebApi);
             return Ok(new OracleMix { Period = period, Date = date, Theme = pick.Theme, NextUtc = next.ToUniversalTime(), Tracks = tracks });
+        }
+
+        /// <summary>
+        /// Today's artist, drawn from every artist in the library with enough tracks (not only ones anyone has
+        /// played), and their tracks in an order that holds all day.
+        /// </summary>
+        [HttpGet("artist")]
+        public async Task<IActionResult> ArtistOfDay(int count = 100)
+        {
+            var args = new WebApiEventArgs("api/oracle/artist", CurrentUser, new Dictionary<string, object> { { "count", count } });
+            count = Math.Clamp(count, 1, 500);
+            var now = DateTime.Now;
+            string date = now.ToString("yyyy-MM-dd");
+            string key = "artist:" + date;
+
+            var db = StateManager.DbClient.GetDatabase("Melon");
+            if (!ArtistPicks.TryGetValue(key, out var id))
+            {
+                await Picking.WaitAsync(HttpContext.RequestAborted);
+                try
+                {
+                    if (!ArtistPicks.TryGetValue(key, out id))
+                    {
+                        id = await Task.Run(() => DrawArtist(db, key), HttpContext.RequestAborted) ?? "";
+                        foreach (var old in ArtistPicks.Keys.Where(k => k != key)) ArtistPicks.TryRemove(old, out _);
+                        ArtistPicks[key] = id;
+                    }
+                }
+                finally { Picking.Release(); }
+            }
+
+            var visible = db.GetCollection<User>("Users").Find(u => u.PublicStats).Project(u => u._id).ToList().ToHashSet();
+            visible.Add(CurrentUser);
+            List<UserStat> Keep(List<UserStat> stats) => stats?.Where(s => visible.Contains(s.UserId)).ToList() ?? [];
+
+            var artistDoc = id == "" ? null : await db.GetCollection<BsonDocument>("Artists")
+                .Find(Builders<BsonDocument>.Filter.Eq("_id", id))
+                .Project(Builders<BsonDocument>.Projection.Exclude("ArtistBannerPaths").Exclude("ArtistPfpPaths").Exclude("ConnectedArtists"))
+                .FirstOrDefaultAsync(HttpContext.RequestAborted);
+            if (artistDoc == null)
+            {
+                args.SendEvent("No artist to pick", 404, Program.mWebApi);
+                return NotFound("No artist to pick");
+            }
+            var artist = BsonSerializer.Deserialize<ResponseArtist>(artistDoc);
+            artist.PlayCounts = Keep(artist.PlayCounts); artist.SkipCounts = Keep(artist.SkipCounts); artist.Ratings = Keep(artist.Ratings);
+
+            var docs = await db.GetCollection<BsonDocument>("Tracks")
+                .Find(Builders<BsonDocument>.Filter.Eq("TrackArtists._id", id))
+                .Project(Builders<BsonDocument>.Projection.Exclude("Path").Exclude("LyricsPath"))
+                .ToListAsync(HttpContext.RequestAborted);
+            var tracks = docs.Select(d => BsonSerializer.Deserialize<ResponseTrack>(d))
+                .OrderBy(t => Rank(key, t._id)).Take(count).ToList();
+            foreach (var t in tracks) { t.PlayCounts = Keep(t.PlayCounts); t.SkipCounts = Keep(t.SkipCounts); t.Ratings = Keep(t.Ratings); }
+
+            args.SendEvent("Artist of the day sent", 200, Program.mWebApi);
+            return Ok(new ArtistOfTheDay { Date = date, NextUtc = now.Date.AddDays(1).ToUniversalTime(), Artist = artist, Tracks = tracks });
+        }
+
+        private static string DrawArtist(IMongoDatabase db, string seed)
+        {
+            var known = db.GetCollection<BsonDocument>("Artists").Find(FilterDefinition<BsonDocument>.Empty)
+                .Project(Builders<BsonDocument>.Projection.Include("_id")).ToList()
+                .Select(d => d["_id"].ToString()!).ToHashSet();
+            var counts = new Dictionary<string, int>();
+            var docs = db.GetCollection<BsonDocument>("Tracks").Find(FilterDefinition<BsonDocument>.Empty)
+                .Project(Builders<BsonDocument>.Projection.Include("TrackArtists._id")).ToList();
+            foreach (var d in docs)
+            {
+                if (!d.TryGetValue("TrackArtists", out var ta) || !ta.IsBsonArray) continue;
+                var ids = ta.AsBsonArray.Where(a => a.IsBsonDocument && a.AsBsonDocument.TryGetValue("_id", out var x) && x.IsString)
+                    .Select(a => a["_id"].AsString).Distinct();
+                foreach (var a in ids) if (known.Contains(a)) counts[a] = counts.GetValueOrDefault(a) + 1;
+            }
+            var enough = counts.Where(c => c.Value >= ArtistMinTracks).Select(c => c.Key).ToList();
+            var pool = enough.Count > 0 ? enough : counts.Keys.ToList();
+            return pool.OrderBy(a => Rank(seed, "artist|" + a)).FirstOrDefault();
         }
 
         private static (string Theme, List<string> Ids) Draw(IMongoDatabase db, string seed)
