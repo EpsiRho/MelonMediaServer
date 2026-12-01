@@ -67,6 +67,14 @@ namespace Melon.LocalClasses
         ];
         private static ConcurrentDictionary<string, byte> commaNames =
             new(KnownCommaNames.Select(n => KeyValuePair.Create(n, (byte)0)), StringComparer.OrdinalIgnoreCase);
+        /// <summary>
+        /// Artist names seen on their own (not joined with "&" or "/"). "Rezz & Deathpact" splits because Rezz is here;
+        /// "King Gizzard & The Lizard Wizard" stays whole because neither side is.
+        /// </summary>
+        private static ConcurrentDictionary<string, byte> soloNames = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The unsplit artists of tracks read this scan that have an "&" or "/" name, so they can be split again once every name is known.</summary>
+        private static ConcurrentDictionary<string, JoinedArtists> joinedNames = new();
+        private record JoinedArtists(List<string> Track, List<string> Album, bool AlbumFromTrack);
         public const string VariousArtistsName = "Various Artists";
         private static IMongoDatabase newMelonDB { get; set; }
         private static IMongoCollection<Artist> artistsCollection { get; set; }
@@ -259,6 +267,11 @@ namespace Melon.LocalClasses
             var scannerState = newMelonDB.GetCollection<BsonDocument>("ScannerState");
             int storedVersion = scannerState.Find(Builders<BsonDocument>.Filter.Eq("_id", "scanner")).FirstOrDefault()?.GetValue("Version", 0).ToInt32() ?? 0;
             if (skip && storedVersion < ScannerVersion) skip = false;
+            // Quick scans don't re-read unchanged files, so their artists count as known names. A full read starts
+            // clean, since an older scanner may have split names like "Chase & Status" into "Chase" and "Status".
+            soloNames = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+            joinedNames = new ConcurrentDictionary<string, JoinedArtists>();
+            if (skip) foreach (var name in artists.Keys.Where(n => !IsJoined(n))) soloNames.TryAdd(name, 0);
 
             // Setup vars
             LyricFiles = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -335,6 +348,34 @@ namespace Melon.LocalClasses
             var lyricsOnly = tracks.Values.Where(t => LyricFiles.TryGetValue(LyricsKey(t.Path), out var l) && t.LyricsPath != l)
                                           .Select(t => t.Path).ToList();
             if (lyricsOnly.Count > 0) CommitTracks(lyricsOnly);
+
+            // "&" / "/" names were split with the names known at the time; split them again now every file is in.
+            var rejoined = new List<string>();
+            foreach (var (p, raw) in joinedNames)
+            {
+                if (!tracks.TryGetValue(p, out var t)) continue;
+                bool changed = false;
+                if (raw.Track != null)
+                {
+                    var names = ResolveJoinedNames(raw.Track);
+                    if (!names.SequenceEqual(t.TrackArtists.Select(a => a.Name), StringComparer.OrdinalIgnoreCase))
+                    {
+                        t.TrackArtists = names.Select(n => new Artist(n)).ToList();
+                        changed = true;
+                    }
+                }
+                var album = raw.AlbumFromTrack ? t.TrackArtists.Take(1).Select(a => a.Name).ToList()
+                          : raw.Album != null ? ResolveJoinedNames(raw.Album) : null;
+                // Albums with no album artist tag are settled from their tracks inside CommitTracks.
+                if (album != null && !untaggedAlbumArtist.ContainsKey(p)
+                    && !album.SequenceEqual((t.Album.AlbumArtists ?? new()).Select(a => a.Name), StringComparer.OrdinalIgnoreCase))
+                {
+                    t.Album = CopyAlbum(t.Album, album);
+                    changed = true;
+                }
+                if (changed) rejoined.Add(p);
+            }
+            if (rejoined.Count > 0) CommitTracks(rejoined);
 
             // Albums with no album artist tag were settled with the tracks read so far; settle them again now every
             // track is in, in case a chunk only had part of a folder. Albums left with no tracks are swept below.
@@ -520,6 +561,19 @@ namespace Melon.LocalClasses
                 else untaggedAlbumArtist.TryRemove(path, out _);
                 if (noAlbum && string.IsNullOrWhiteSpace(fileMetadata.Artist)) taglessFiles[path] = 0;
                 else taglessFiles.TryRemove(path, out _);
+
+                // "&" and "/" split only when a side is an artist known on its own. Names from an ARTISTS tag are
+                // already whole: they're never split and always count as known.
+                foreach (var n in (taggedArtists ?? new()).Concat(taggedAlbumArtists ?? new())) soloNames.TryAdd(n, 0);
+                foreach (var n in trackArtists.Concat(albumArtists).Where(n => !IsJoined(n))) soloNames.TryAdd(n, 0);
+                bool albumFromTrack = noAlbumArtistTag && taggedAlbumArtists == null && albumArtists.FirstOrDefault() != VariousArtistsName;
+                var rawTrack = taggedArtists == null ? trackArtists : null;
+                var rawAlbum = taggedAlbumArtists == null && !albumFromTrack ? albumArtists : null;
+                if ((rawTrack ?? new()).Concat(rawAlbum ?? new()).Any(IsJoined)) joinedNames[path] = new JoinedArtists(rawTrack, rawAlbum, albumFromTrack);
+                else joinedNames.TryRemove(path, out _);
+                if (rawTrack != null) trackArtists = ResolveJoinedNames(trackArtists);
+                if (albumFromTrack) albumArtists = trackArtists.Take(1).ToList();
+                else if (rawAlbum != null) albumArtists = ResolveJoinedNames(albumArtists);
 
                 var album = NewAlbum(albumName, albumArtists, trackArtists);
                 album.TotalDiscs = numbers.DiscTotal;
@@ -1053,6 +1107,26 @@ namespace Melon.LocalClasses
                 return values;
             }
             return null;
+        }
+
+        /// <summary>A name joined with " & " or "/" that might be two artists (comma names like "Earth, Wind & Fire" aren't).</summary>
+        private static bool IsJoined(string name) => !commaNames.ContainsKey(name) && (name.Contains(" & ") || name.Contains('/'));
+
+        private static readonly System.Text.RegularExpressions.Regex JoinSeparator = new(@"\s+&\s+|\s*/\s*");
+
+        /// <summary>
+        /// Splits "A & B" or "A / B" when any side is an artist known on its own, so "Rezz & Deathpact" credits Rezz.
+        /// Names known whole ("Chase & Status" from an ARTISTS tag) and names with no known side stay as they are.
+        /// </summary>
+        private static List<string> ResolveJoinedNames(List<string> names)
+        {
+            return names.SelectMany(n =>
+            {
+                if (!IsJoined(n) || soloNames.ContainsKey(n)) return new[] { n };
+                var parts = JoinSeparator.Split(n).Select(p => p.Trim()).ToArray();
+                if (parts.Any(p => p.Length == 0)) return new[] { n }; // "Psalm//Trees"
+                return parts.Any(p => p.Length >= 2 && soloNames.ContainsKey(p)) ? parts : new[] { n };
+            }).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         /// <summary>Splits on the artist separators, but a known name with a comma in it stays whole.</summary>
