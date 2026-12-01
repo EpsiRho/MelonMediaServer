@@ -19,7 +19,7 @@
     <div id="sidebar-placeholder"></div>
     <div class="content">
       <h1 id="oracle-mixes-apis-documentation">Oracle Mixes APIs Documentation</h1>
-      <p>Oracle Mixes are the server's pick of the day or month. The pick comes from the server's local date, so everyone on the server sees the same mix regardless of their time zone or device. A theme genre is drawn first, then tracks from it, and a small library is topped up from all tracks. The same day always gives the same mix, and adding tracks only changes it slightly.</p>
+      <p>Oracle Mixes are the server's pick of the day or month, and the Artist of the Day is its pick of an artist. The pick comes from the server's local date, so everyone on the server sees the same mix regardless of their time zone or device. A theme genre is drawn first, then tracks from it, and a small library is topped up from all tracks. The same day always gives the same mix, and adding tracks only changes it slightly.</p>
       <h2 id="controller-route">Controller Route: <code>/api/oracle</code></h2>
       <p>All routes within the <code>OracleController</code> are prefixed by <code>/api/oracle</code>.</p>
       <hr />
@@ -44,6 +44,12 @@
             <td><code>/api/oracle/monthly</code></td>
             <td>GET</td>
             <td>This month's Oracle Mix.</td>
+            <td>Admin, User, Pass</td>
+          </tr>
+          <tr>
+            <td><code>/api/oracle/artist</code></td>
+            <td>GET</td>
+            <td>Today's Artist of the Day and their tracks.</td>
             <td>Admin, User, Pass</td>
           </tr>
         </tbody>
@@ -87,6 +93,28 @@
       </ul>
       <p><strong>Example Request</strong>:</p>
       <pre><code class="lang-bash">curl -X GET &quot;https://your-api-url.com/api/oracle/monthly&quot; \
+     -H &quot;Authorization: Bearer &lt;JWT-token&gt;&quot;</code></pre>
+      <hr />
+      <h3 id="artist-of-the-day">Artist of the Day</h3>
+      <p>Returns today's artist and their tracks. The artist is drawn from every artist in the library with at least 6 tracks (or from all artists, if none has that many), whether or not anyone has played them. Like the mixes it goes by the server's local date, so it's the same for everyone all day, and the tracks come in an order that holds all day.</p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li><strong>Endpoint</strong>: <code>/api/oracle/artist</code></li>
+        <li><strong>Method</strong>: <code>GET</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User, Pass)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li><strong>count</strong> (int, optional): Number of tracks, 1 to 500. Defaults to 100.</li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: An object with <code>date</code> (yyyy-MM-dd), <code>nextUtc</code> (when the next artist is picked, UTC), <code>artist</code>, and <code>tracks</code>.</li>
+        <li><strong>404 Not Found</strong>: The library has no artists.</li>
+      </ul>
+      <p>Servers with this endpoint list <code>oracle-artist</code> in <code>/api/search/features</code>.</p>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash">curl -X GET &quot;https://your-api-url.com/api/oracle/artist?count=100&quot; \
      -H &quot;Authorization: Bearer &lt;JWT-token&gt;&quot;</code></pre>
     </div>
     </div>
