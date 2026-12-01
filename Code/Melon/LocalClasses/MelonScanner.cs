@@ -75,6 +75,9 @@ namespace Melon.LocalClasses
         /// <summary>The unsplit artists of tracks read this scan that have an "&" or "/" name, so they can be split again once every name is known.</summary>
         private static ConcurrentDictionary<string, JoinedArtists> joinedNames = new();
         private record JoinedArtists(List<string> Track, List<string> Album, bool AlbumFromTrack);
+        /// <summary>Every album by id, and the album each track was on when the scan started (so a copy keeps its album).</summary>
+        private static ConcurrentDictionary<string, Album> albumById = new();
+        private static ConcurrentDictionary<string, string> previousAlbumId = new();
         public const string VariousArtistsName = "Various Artists";
         private static IMongoDatabase newMelonDB { get; set; }
         private static IMongoCollection<Artist> artistsCollection { get; set; }
@@ -436,6 +439,8 @@ namespace Melon.LocalClasses
         {
             var dbAlbums = albumsCollection.AsQueryable().ToList();
             var albumsById = dbAlbums.GroupBy(a => a._id).ToDictionary(g => g.Key, g => g.First());
+            albumById = new ConcurrentDictionary<string, Album>(albumsById);
+            previousAlbumId = new ConcurrentDictionary<string, string>();
             // Names match ignoring case, so "keshi" and "Keshi" are one artist and one album.
             albums = new ConcurrentDictionary<string, Album>(dbAlbums.GroupBy(AlbumKey).Select(g => KeyValuePair.Create(g.Key, g.First())));
             albumsByName = new ConcurrentDictionary<string, List<Album>>(dbAlbums.GroupBy(a => a.Name ?? "", StringComparer.OrdinalIgnoreCase)
@@ -449,6 +454,7 @@ namespace Melon.LocalClasses
             {
                 if (string.IsNullOrEmpty(t.Path)) continue;
                 var proto = new ProtoTrack(t);
+                if (!string.IsNullOrEmpty(t.Album?._id)) previousAlbumId[NormalizePath(t.Path)] = t.Album._id;
                 if (t.Album != null && t.Album._id != null && albumsById.TryGetValue(t.Album._id, out var album))
                 {
                     proto.Album = album;
@@ -474,7 +480,7 @@ namespace Melon.LocalClasses
         /// full read even when a quick scan is asked for. 2: album artist / singles / numbering / release-type rules.
         /// 3: albums with no album artist tag are grouped per folder (compilations and mixes stay whole).
         /// </summary>
-        public const int ScannerVersion = 4;
+        public const int ScannerVersion = 5;
 
         private static List<string> ScanFolder(string path, bool skip)
         {
@@ -815,6 +821,41 @@ namespace Melon.LocalClasses
             return artist;
         }
 
+        private static readonly System.Text.RegularExpressions.Regex DiscFolder =
+            new(@"^(cd|disc|disk)\s*\d+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        /// <summary>The folder a release lives in: a CD1 / Disc 2 folder counts as its parent.</summary>
+        private static string ReleaseFolder(string path)
+        {
+            var dir = Path.GetDirectoryName(path) ?? "";
+            return DiscFolder.IsMatch(Path.GetFileName(dir)) ? Path.GetDirectoryName(dir) ?? dir : dir;
+        }
+
+        private static string CurrentAlbumId(ProtoTrack t) =>
+            !string.IsNullOrEmpty(t.Album?._id) ? t.Album._id : previousAlbumId.TryGetValue(NormalizePath(t.Path), out var id) ? id : null;
+
+        /// <summary>
+        /// Splits one album's tracks into copies of the release. Folders whose disc/track numbers clash (both have disc
+        /// 1 track 3) are separate copies, like a CD rip and a vinyl rip; folders that don't clash stay one album.
+        /// Biggest copy first.
+        /// </summary>
+        private static List<List<ProtoTrack>> SplitCopies(List<ProtoTrack> group)
+        {
+            var folders = group.GroupBy(t => ReleaseFolder(t.Path), StringComparer.OrdinalIgnoreCase)
+                               .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                               .Select(g => g.ToList()).ToList();
+            if (folders.Count < 2) return new List<List<ProtoTrack>> { group };
+            var copies = new List<(List<ProtoTrack> Tracks, HashSet<(int, int)> Slots)>();
+            foreach (var folder in folders)
+            {
+                var slots = folder.Where(t => t.Position > 0).Select(t => (Math.Max(1, t.Disc), t.Position)).ToHashSet();
+                var home = copies.FirstOrDefault(c => !c.Slots.Overlaps(slots));
+                if (home.Tracks == null) copies.Add((new List<ProtoTrack>(folder), slots));
+                else { home.Tracks.AddRange(folder); home.Slots.UnionWith(slots); }
+            }
+            return copies.Select(c => c.Tracks).ToList();
+        }
+
         /// <summary>
         /// Builds the album and artist documents for the given tracks (and every other track on the same albums, so an
         /// album split across chunks still comes out whole) and writes them. Only touched documents are written.
@@ -836,101 +877,127 @@ namespace Melon.LocalClasses
             CurrentStatus = StateManager.StringsManager.GetString("CreateAlbumsStatus");
             foreach (var group in groups)
             {
-                var sTracks = group.OrderBy(x => x.Disc).ThenBy(x => x.Position).ThenBy(x => x.Name).ToList();
-                var proto = sTracks[0].Album;
-
-                // Spelled as the artist was first stored, whatever case this file used.
-                var albumArtistNames = proto.AlbumArtists.Select(a => GetOrAddArtist(a.Name, touchedArtists).Name).Distinct().ToList();
-                var aArtists = albumArtistNames.Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
-                var cArtists = sTracks.SelectMany(t => t.TrackArtists.Select(a => a.Name)).Concat(sTracks.SelectMany(t => t.Album.ContributingArtists.Select(a => a.Name)))
-                                      .Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !albumArtistNames.Contains(n, StringComparer.OrdinalIgnoreCase))
-                                      .Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
-
-                // Same key, or (for albums stored before) the same name sharing an album artist.
-                if (!albums.TryGetValue(group.Key, out var found) && albumsByName.TryGetValue(proto.Name ?? "", out var sameName))
+                // Two copies of one release (a CD rip and a vinyl rip) are separate albums, linked as variants.
+                var copies = SplitCopies(group.ToList());
+                var foundFor = new Album[copies.Count];
+                var claimed = new HashSet<string>();
+                if (copies.Count > 1)
                 {
-                    lock (sameName)
+                    // Each copy keeps the album most of its tracks were already on, so plays and ratings stay put.
+                    for (int ci = 0; ci < copies.Count; ci++)
                     {
-                        found = sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Any(y => albumArtistNames.Contains(y.Name, StringComparer.OrdinalIgnoreCase)));
-                        // Older scans filed albums with no album artist tag under "Unknown Artist"; they now go under the
-                        // track artist. Take the old album over (its id, plays and ratings) instead of starting a new one.
-                        var unknown = StateManager.StringsManager.GetString("UnknownArtistStatus");
-                        found ??= sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Count > 0
-                                                                && x.AlbumArtists.All(y => y.Name == unknown)
-                                                                && !albumArtistNames.Contains(unknown));
+                        foundFor[ci] = copies[ci].Select(CurrentAlbumId).Where(id => id != null && !claimed.Contains(id))
+                                                 .GroupBy(id => id).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
+                                                 .Select(g => albumById.TryGetValue(g.Key, out var a) ? a : null).FirstOrDefault(a => a != null);
+                        if (foundFor[ci] != null) claimed.Add(foundFor[ci]._id);
                     }
                 }
-
-                var album = found ?? NewAlbum(proto.Name, albumArtistNames, new List<string>());
-                if (found == null)
+                var built = new List<Album>();
+                for (int ci = 0; ci < copies.Count; ci++)
                 {
-                    album._id = ObjectId.GenerateNewId().ToString();
-                    albumsByName.GetOrAdd(album.Name ?? "", _ => new List<Album>()).Add(album);
-                }
-                else
-                {
-                    // Re-keyed if its artists changed, so the next lookup finds it under the new key.
-                    albums.TryRemove(AlbumKey(found), out _);
-                }
+                    var sTracks = copies[ci].OrderBy(x => x.Disc).ThenBy(x => x.Position).ThenBy(x => x.Name).ToList();
+                    var proto = sTracks[0].Album;
 
-                // Tracks read from their files this scan carry their own Album object; unchanged ones share the stored one.
-                var fresh = sTracks.Where(t => !ReferenceEquals(t.Album, found)).ToList();
-                string taggedType = fresh.Select(t => t.Album.ReleaseType).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r) && r != "single") ?? "";
-                bool allSingles = fresh.Count > 0 && fresh.All(t => t.Album.ReleaseType == "single");
-                var length = TimeSpan.FromMilliseconds(sTracks.Sum(t => double.TryParse(t.Duration, out var ms) ? ms : 0));
-                var inferred = ScannerInference.ReleaseType(proto.Name, albumArtistNames, sTracks.Count, length);
-                // The stored type stands (it came from tags, or from api/update/album, which writes the tags too) unless
-                // it was this scan's own guess from an earlier chunk, or a size guess for an album that has since grown.
-                string stored = ScannerInference.NormalizeReleaseType(found?.ReleaseType); // older scans kept the raw tag
-                bool storedIsStale = found != null && (guessedThisScan.Contains(found._id)
-                                     || (found.TotalTracks != sTracks.Count && stored is "single" or "ep" or "album"));
-                if (storedIsStale || string.IsNullOrWhiteSpace(stored)) stored = "";
+                    // Spelled as the artist was first stored, whatever case this file used.
+                    var albumArtistNames = proto.AlbumArtists.Select(a => GetOrAddArtist(a.Name, touchedArtists).Name).Distinct().ToList();
+                    var aArtists = albumArtistNames.Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
+                    var cArtists = sTracks.SelectMany(t => t.TrackArtists.Select(a => a.Name)).Concat(sTracks.SelectMany(t => t.Album.ContributingArtists.Select(a => a.Name)))
+                                          .Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !albumArtistNames.Contains(n, StringComparer.OrdinalIgnoreCase))
+                                          .Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
 
-                album.Name = proto.Name;
-                album.AlbumArtists = aArtists;
-                album.ContributingArtists = cArtists;
-                album.TotalDiscs = Math.Max(1, sTracks.Max(t => Math.Max(t.Disc, t.Album.TotalDiscs)));
-                album.TotalTracks = sTracks.Count;
-                album.Publisher = sTracks.Select(t => t.Album.Publisher).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
-                album.ReleaseStatus = sTracks.Select(t => t.Album.ReleaseStatus).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
-                // A type from the tags always wins, then the stored one. Untagged: a "single" guessed for a lone untagged
-                // track only holds if no other track joined it under the same name; otherwise the name and size decide.
-                if (taggedType != "") album.ReleaseType = taggedType;
-                else if (stored != "") album.ReleaseType = stored;
-                else
-                {
-                    album.ReleaseType = allSingles && sTracks.Count == 1 ? "single" : inferred;
-                    guessedThisScan.Add(album._id);
-                }
-                album.ReleaseDate = sTracks.Select(t => t.Album.ReleaseDate).Where(d => d > DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Min();
-                album.AlbumGenres = sTracks.SelectMany(t => t.TrackGenres ?? new List<string>()).Distinct().ToList();
-                album.AlbumArtPaths ??= new List<string>();
-                album.PlayCounts ??= new List<UserStat>();
-                album.Ratings ??= new List<UserStat>();
-                album.SkipCounts ??= new List<UserStat>();
-                albums[AlbumKey(album)] = album;
-                dbAlbums.Add(album);
+                    // Same key, or (for albums stored before) the same name sharing an album artist.
+                    var found = foundFor[ci];
+                    if (found == null && albums.TryGetValue(group.Key, out var byKey) && !claimed.Contains(byKey._id)) found = byKey;
+                    if (found == null && albumsByName.TryGetValue(proto.Name ?? "", out var sameName))
+                    {
+                        lock (sameName)
+                        {
+                            found = sameName.FirstOrDefault(x => !claimed.Contains(x._id) && x.AlbumArtists != null && x.AlbumArtists.Any(y => albumArtistNames.Contains(y.Name, StringComparer.OrdinalIgnoreCase)));
+                            // Older scans filed albums with no album artist tag under "Unknown Artist"; they now go under the
+                            // track artist. Take the old album over (its id, plays and ratings) instead of starting a new one.
+                            var unknown = StateManager.StringsManager.GetString("UnknownArtistStatus");
+                            found ??= sameName.FirstOrDefault(x => !claimed.Contains(x._id) && x.AlbumArtists != null && x.AlbumArtists.Count > 0
+                                                                    && x.AlbumArtists.All(y => y.Name == unknown)
+                                                                    && !albumArtistNames.Contains(unknown));
+                        }
+                    }
 
-                // Artists: genres from their tracks here, connected to everyone else on the album.
-                var everyone = aArtists.Concat(cArtists).ToList();
-                foreach (var link in everyone)
-                {
-                    var artist = touchedArtists[link.Name];
-                    var genres = sTracks.Where(t => t.TrackArtists.Any(a => string.Equals(a.Name, link.Name, StringComparison.OrdinalIgnoreCase)) || albumArtistNames.Contains(link.Name))
-                                        .SelectMany(t => t.TrackGenres ?? new List<string>());
-                    artist.Genres = artist.Genres.Concat(genres).Distinct().ToList();
-                    artist.ConnectedArtists = artist.ConnectedArtists.Concat(everyone.Where(o => o.Name != link.Name)).DistinctBy(x => x._id).ToList();
-                }
+                    var album = found ?? NewAlbum(proto.Name, albumArtistNames, new List<string>());
+                    if (found == null)
+                    {
+                        album._id = ObjectId.GenerateNewId().ToString();
+                        albumsByName.GetOrAdd(album.Name ?? "", _ => new List<Album>()).Add(album);
+                        albumById[album._id] = album;
+                    }
+                    else
+                    {
+                        // Re-keyed if its artists changed, so the next lookup finds it under the new key.
+                        albums.TryRemove(AlbumKey(found), out _);
+                    }
+                    claimed.Add(album._id);
+                    built.Add(album);
 
-                foreach (var track in sTracks)
-                {
-                    track.Album = album;
-                    if (LyricFiles.TryGetValue(LyricsKey(track.Path), out var lrc)) track.LyricsPath = lrc;
-                    Track t = new Track(track);
-                    t.Album = new DbLink(album);
-                    t.TrackArtists = track.TrackArtists.Select(a => new DbLink(GetOrAddArtist(a.Name, touchedArtists))).DistinctBy(a => a._id).ToList();
-                    dbTracks.Add(t);
+                    // Tracks read from their files this scan carry their own Album object; unchanged ones share the stored one.
+                    var fresh = sTracks.Where(t => !ReferenceEquals(t.Album, found)).ToList();
+                    string taggedType = fresh.Select(t => t.Album.ReleaseType).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r) && r != "single") ?? "";
+                    bool allSingles = fresh.Count > 0 && fresh.All(t => t.Album.ReleaseType == "single");
+                    var length = TimeSpan.FromMilliseconds(sTracks.Sum(t => double.TryParse(t.Duration, out var ms) ? ms : 0));
+                    var inferred = ScannerInference.ReleaseType(proto.Name, albumArtistNames, sTracks.Count, length);
+                    // The stored type stands (it came from tags, or from api/update/album, which writes the tags too) unless
+                    // it was this scan's own guess from an earlier chunk, or a size guess for an album that has since grown.
+                    string stored = ScannerInference.NormalizeReleaseType(found?.ReleaseType); // older scans kept the raw tag
+                    bool storedIsStale = found != null && (guessedThisScan.Contains(found._id)
+                                         || (found.TotalTracks != sTracks.Count && stored is "single" or "ep" or "album"));
+                    if (storedIsStale || string.IsNullOrWhiteSpace(stored)) stored = "";
+
+                    album.Name = proto.Name;
+                    album.AlbumArtists = aArtists;
+                    album.ContributingArtists = cArtists;
+                    album.TotalDiscs = Math.Max(1, sTracks.Max(t => Math.Max(t.Disc, t.Album.TotalDiscs)));
+                    album.TotalTracks = sTracks.Count;
+                    album.Publisher = sTracks.Select(t => t.Album.Publisher).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
+                    album.ReleaseStatus = sTracks.Select(t => t.Album.ReleaseStatus).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
+                    // A type from the tags always wins, then the stored one. Untagged: a "single" guessed for a lone untagged
+                    // track only holds if no other track joined it under the same name; otherwise the name and size decide.
+                    if (taggedType != "") album.ReleaseType = taggedType;
+                    else if (stored != "") album.ReleaseType = stored;
+                    else
+                    {
+                        album.ReleaseType = allSingles && sTracks.Count == 1 ? "single" : inferred;
+                        guessedThisScan.Add(album._id);
+                    }
+                    album.ReleaseDate = sTracks.Select(t => t.Album.ReleaseDate).Where(d => d > DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Min();
+                    album.AlbumGenres = sTracks.SelectMany(t => t.TrackGenres ?? new List<string>()).Distinct().ToList();
+                    album.AlbumArtPaths ??= new List<string>();
+                    album.PlayCounts ??= new List<UserStat>();
+                    album.Ratings ??= new List<UserStat>();
+                    album.SkipCounts ??= new List<UserStat>();
+                    albums[AlbumKey(album)] = album;
+                    dbAlbums.Add(album);
+
+                    // Artists: genres from their tracks here, connected to everyone else on the album.
+                    var everyone = aArtists.Concat(cArtists).ToList();
+                    foreach (var link in everyone)
+                    {
+                        var artist = touchedArtists[link.Name];
+                        var genres = sTracks.Where(t => t.TrackArtists.Any(a => string.Equals(a.Name, link.Name, StringComparison.OrdinalIgnoreCase)) || albumArtistNames.Contains(link.Name))
+                                            .SelectMany(t => t.TrackGenres ?? new List<string>());
+                        artist.Genres = artist.Genres.Concat(genres).Distinct().ToList();
+                        artist.ConnectedArtists = artist.ConnectedArtists.Concat(everyone.Where(o => o.Name != link.Name)).DistinctBy(x => x._id).ToList();
+                    }
+
+                    foreach (var track in sTracks)
+                    {
+                        track.Album = album;
+                        if (LyricFiles.TryGetValue(LyricsKey(track.Path), out var lrc)) track.LyricsPath = lrc;
+                        Track t = new Track(track);
+                        t.Album = new DbLink(album);
+                        t.TrackArtists = track.TrackArtists.Select(a => new DbLink(GetOrAddArtist(a.Name, touchedArtists))).DistinctBy(a => a._id).ToList();
+                        dbTracks.Add(t);
+                    }
                 }
+                foreach (var a in built) a.Variants = built.Where(o => o != a).Select(o => new DbLink(o)).ToList();
+                albums[AlbumKey(built[0])] = built[0]; // copies share a key; lookups by key land on the biggest one
             }
 
             Upload(dbTracks, dbAlbums, touchedArtists.Values.ToList());
@@ -1010,6 +1077,10 @@ namespace Melon.LocalClasses
             var usedAlbums = tracksCollection.Distinct<string>("Album._id", Builders<Track>.Filter.Empty).ToList().ToHashSet();
             var orphanAlbums = albumsCollection.Find(Builders<Album>.Filter.Nin(a => a._id, usedAlbums)).Project(a => a._id).ToList();
             if (orphanAlbums.Count > 0) albumsCollection.DeleteMany(Builders<Album>.Filter.In(a => a._id, orphanAlbums));
+            // A copy whose files are gone leaves no link behind on the others.
+            var albumIds = albumsCollection.Find(Builders<Album>.Filter.Empty).Project(a => a._id).ToList();
+            albumsCollection.UpdateMany(Builders<Album>.Filter.SizeGt(a => a.Variants, 0),
+                Builders<Album>.Update.PullFilter(a => a.Variants, Builders<DbLink>.Filter.Nin(l => l._id, albumIds)));
 
             var usedArtists = tracksCollection.Distinct<string>("TrackArtists._id", Builders<Track>.Filter.Empty).ToList()
                 .Concat(albumsCollection.Distinct<string>("AlbumArtists._id", Builders<Album>.Filter.Empty).ToList())
