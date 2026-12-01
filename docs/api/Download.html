@@ -146,10 +146,14 @@
         <ul>
             <li><strong>id</strong> (string, required): The unique identifier of the track to be transcoded and
                 downloaded.</li>
-            <li><strong>format</strong> (string, optional): <code>mp3</code> (default) or <code>opus</code>. Opus comes as
-                Ogg Opus (<code>audio/ogg; codecs=opus</code>) at 48 kHz, stereo at most; it sounds about as good as MP3
-                at half the bitrate, so it suits metered or slow connections. Servers with it list
-                <code>opus-transcode</code> in <code>/api/search/features</code>.</li>
+            <li><strong>format</strong> (string, optional): <code>mp3</code> (default) or <code>opus</code>. Opus comes
+                at 48 kHz, stereo at most; it sounds about as good as MP3 at half the bitrate, so it suits metered or
+                slow connections. Servers with it list <code>opus-transcode</code> in <code>/api/search/features</code>.</li>
+            <li><strong>container</strong> (string, optional): For Opus, <code>ogg</code> (default, Ogg Opus,
+                <code>audio/ogg; codecs=opus</code>) or <code>caf</code> (Opus in Apple's Core Audio Format,
+                <code>audio/x-caf</code>). Apple devices can't open Ogg but play Opus in CAF natively, and gaplessly: the
+                file records the encoder's start-up delay and end padding for the player to trim. Ignored for MP3.
+                Servers with it list <code>opus-caf</code> in <code>/api/search/features</code>.</li>
             <li><strong>transcodeBitrate</strong> (int, optional): The bitrate in kbps. MP3: 32 to 320, default 256.
                 Opus: 16 to 256, default 128.</li>
             <li><strong>eq</strong> (string, optional): The ID of an <a href="/api/Eq.html">EQ filter</a> to apply
@@ -158,7 +162,8 @@
         <p><strong>Responses</strong>:</p>
         <ul>
             <li><strong>200 OK</strong>: Returns the transcoded track.</li>
-            <li><strong>400 Bad Request</strong>: <code>format</code> is not <code>mp3</code> or <code>opus</code>.</li>
+            <li><strong>400 Bad Request</strong>: <code>format</code> is not <code>mp3</code> or <code>opus</code>, or
+                <code>container</code> is not <code>ogg</code> or <code>caf</code>.</li>
             <li><strong>404 Not Found</strong>: Track not found, or the EQ filter doesn't exist or isn't visible to the
                 user.</li>
             <li><strong>501 Not Implemented</strong>: The file needs FFmpeg to decode and the server doesn't have it.</li>
