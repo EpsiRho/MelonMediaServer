@@ -94,7 +94,7 @@ public sealed partial class ServerAdministration : IMelonAdministration
             catch (Exception) { servers = []; } // A controller can replace an invalid legacy connection.
             return new([.. s.LibraryPaths], [.. s.ArtistSplitIndicators], [.. s.GenreSplitIndicators],
                 s.QueueCleanupWaitInHours, s.ListeningURL, Security.GetSSLConfig().PathToCert, appearance, servers, restartRequired,
-                s.MaxArtUploadMegabytes, s.MaxPlaylistImportMegabytes, s.LogFileMegabytes, s.LogFilesKept);
+                s.MaxArtUploadMegabytes, s.MaxPlaylistImportMegabytes, s.LogFileMegabytes, s.LogFilesKept, s.DeletionGraceMinutes);
         }
     }
 
@@ -175,6 +175,12 @@ public sealed partial class ServerAdministration : IMelonAdministration
         if (!double.IsFinite(hours) || hours < 0 && hours != -1 || hours > TimeSpan.MaxValue.TotalHours - 1)
             throw new ArgumentException("Specify hours or -1 to disable cleanup.");
         ChangeSettings(s => s.QueueCleanupWaitInHours = hours);
+    }
+
+    public void SetDeletionGraceMinutes(double minutes)
+    {
+        if (!double.IsFinite(minutes) || minutes is < 0 or > 43200) throw new ArgumentException("Specify 0 to 43200 minutes (30 days).");
+        ChangeSettings(s => s.DeletionGraceMinutes = minutes);
     }
 
     public void SetUploadLimits(int artMegabytes, int playlistMegabytes)

@@ -1,32 +1,43 @@
-﻿using Melon.Models;
-using Microsoft.AspNetCore.Http;
+﻿using Melon.LocalClasses;
+using Melon.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using SharpCompress.Common;
-using static System.Net.Mime.MediaTypeNames;
-using System.Drawing;
-using Melon.LocalClasses;
-using System.Diagnostics;
-using Microsoft.AspNetCore.Authorization;
-using MongoDB.Bson.Serialization;
 using System.Security.Claims;
 
 namespace MelonWebApi.Controllers
 {
+    /// <summary>
+    /// Creating albums and artists, and deleting tracks, albums and artists. Deleting is for real: the files are deleted
+    /// from disk. Deleted tracks leave the library at once and can be recovered from <c>api/trash</c> until their
+    /// files are deleted (after the deletion wait, 30 minutes by default).
+    /// </summary>
     [ApiController]
     [Route("api/")]
     public class CreateDeleteController : ControllerBase
     {
-        private readonly ILogger<CreateDeleteController> _logger;
+        private string UserId => User.FindFirstValue(ClaimTypes.UserData) ?? "";
 
-        public CreateDeleteController(ILogger<CreateDeleteController> logger)
+        private async Task<IActionResult> Run(string endpoint, Dictionary<string, object> parameters, Func<Task<EditResult>> edit)
         {
-            _logger = logger;
+            var args = new WebApiEventArgs(endpoint, UserId, parameters);
+            try
+            {
+                var result = await edit();
+                args.SendEvent(result.Message, 200, Program.mWebApi);
+                return Ok(result);
+            }
+            catch (EditException ex)
+            {
+                args.SendEvent(ex.Message, ex.Status, Program.mWebApi);
+                return StatusCode(ex.Status, ex.Message);
+            }
         }
 
         /// <summary>
-        /// Create a new Album.
+        /// Create a new, empty album. Tracks can be moved to it with <c>api/update/track</c> (an empty album is removed
+        /// by the next scan, so move tracks to it first, or name the album when moving them instead).
         /// </summary>
         /// <param name="name">The name of the album.</param>
         /// <remarks>
@@ -34,319 +45,100 @@ namespace MelonWebApi.Controllers
         /// - **Valid roles**: Admin
         /// </remarks>
         /// <returns>The id for the newly created album.</returns>
-        /// <response code="200">On successful creation of the album.</response>
-        /// <response code="401">If the user does not have permission to perform this action.</response>
         [Authorize(Roles = "Admin")]
         [HttpPost("album/create")]
         public ObjectResult CreateAlbum(string name)
         {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/album/create", curId, new Dictionary<string, object>()
+            var args = new WebApiEventArgs("api/album/create", UserId, new Dictionary<string, object>() { { "name", name } });
+            var albums = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<Album>("Albums");
+            var album = new Album()
             {
-                { "name", name }
-            });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var AlbumsCollection = mongoDatabase.GetCollection<Album>("Albums");
-
-            Album album = new Album()
-            {
-                _id = ObjectId.GenerateNewId().ToString(),
-                Name = name,
-                Bio = "",
-                AlbumArtCount = 0,
-                AlbumArtists = new List<DbLink>(),
-                AlbumArtPaths = new List<string>(),
-                AlbumGenres = new List<string>(),
-                ContributingArtists = new List<DbLink>(),
-                PlayCounts = new List<UserStat>(),
-                SkipCounts = new List<UserStat>(),
-                Ratings = new List<UserStat>(),
-                ServerURL = "",
-                ReleaseDate = DateTime.MinValue,
-                DateAdded = DateTime.UtcNow,
-                Publisher = "",
-                ReleaseStatus = "",
-                ReleaseType = "",
-                TotalDiscs = 0,
-                TotalTracks = 0,
-                AlbumArtDefault = 0
+                _id = ObjectId.GenerateNewId().ToString(), Name = name, Bio = "", AlbumArtCount = 0, AlbumArtists = [],
+                AlbumArtPaths = [], AlbumGenres = [], ContributingArtists = [], Variants = [], PlayCounts = [], SkipCounts = [],
+                Ratings = [], ServerURL = "", ReleaseDate = DateTime.MinValue, DateAdded = DateTime.UtcNow, Publisher = "",
+                ReleaseStatus = "", ReleaseType = "", TotalDiscs = 0, TotalTracks = 0, AlbumArtDefault = 0
             };
-
-            AlbumsCollection.InsertOne(album);
-
+            albums.InsertOne(album);
             args.SendEvent($"Album created {album._id}", 200, Program.mWebApi);
             return new ObjectResult(album._id) { StatusCode = 200 };
         }
-        /// <summary>
-        /// Delete an Album.
-        /// </summary>
-        /// <param name="id">The id of the album.</param>
-        /// <remarks>
-        /// ### Authorization: JWT
-        /// - **Valid roles**: Admin
-        /// </remarks>
-        /// <returns>Returns an object result indicating the success or failure of the operation.</returns>
-        /// <response code="200">On successful creation of the album.</response>
-        /// <response code="401">If the user does not have permission to perform this action.</response>
-        /// <response code="404">If the album cannot be found.</response>
-        [Authorize(Roles = "Admin")]
-        [HttpPost("album/delete")]
-        public ObjectResult DeleteAlbum(string id)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/album/delete", curId, new Dictionary<string, object>()
-            {
-                { "id", id }
-            });
 
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var AlbumsCollection = mongoDatabase.GetCollection<Album>("Albums");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-            var TracksCollection = mongoDatabase.GetCollection<Track>("Tracks");
-
-            var album = AlbumsCollection.Find(Builders<Album>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if(album == null)
-            {
-                args.SendEvent($"Album not found", 404, Program.mWebApi);
-                return new ObjectResult("Album not found") { StatusCode = 404 };
-            }
-
-            var page = 0;
-            var count = 100;
-            while (true)
-            {
-                var tracks = TracksCollection.Find(Builders<Track>.Filter.Empty).Skip(page * count).Limit(count).ToList();
-                foreach (var track in tracks)
-                {
-                    if (track.Album._id == id)
-                    {
-                        track.Album = null;
-                        TracksCollection.ReplaceOne(Builders<Track>.Filter.Eq(x => x._id, track._id), track);
-                    }
-                }
-
-                page++;
-                if (tracks.Count() != 100)
-                {
-                    break;
-                }
-            }
-
-            
-            foreach(var path in album.AlbumArtPaths)
-            {
-                try
-                {
-                    System.IO.File.Delete(Services.SafePath.Combine($"{StateManager.melonPath}/AlbumArts", path));
-                }
-                catch (Exception)
-                {
-
-                }
-            }
-
-            AlbumsCollection.DeleteOne(Builders<Album>.Filter.Eq(x=>x._id, id));
-
-            args.SendEvent($"Album deleted {album._id}", 200, Program.mWebApi);
-            return new ObjectResult("Album deleted") { StatusCode = 200 };
-        }
-
-        /// <summary>
-        /// Create a new Artist.
-        /// </summary>
+        /// <summary>Create an artist, or get the id of the artist that already has this name (ignoring case).</summary>
         /// <param name="name">The name of the artist.</param>
         /// <remarks>
         /// ### Authorization: JWT
         /// - **Valid roles**: Admin
         /// </remarks>
-        /// <returns>The id for the newly created artist.</returns>
-        /// <response code="200">On successful creation of the artist.</response>
-        /// <response code="401">If the user does not have permission to perform this action.</response>
+        /// <returns>The artist's id.</returns>
         [Authorize(Roles = "Admin")]
         [HttpPost("artist/create")]
-        public ObjectResult CreateArtist(string name)
+        public async Task<ObjectResult> CreateArtist(string name)
         {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/artist/create", curId, new Dictionary<string, object>()
-            {
-                { "name", name }
-            });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-
-            Artist artist = new Artist()
-            {
-                _id = ObjectId.GenerateNewId().ToString(),
-                Name = name,
-                Bio = "",
-                ArtistPfpPaths = new List<string>(),
-                ArtistBannerPaths = new List<string>(),
-                ArtistPfpArtCount = 0,
-                ArtistBannerArtCount = 0,
-                ConnectedArtists = new List<DbLink>(),
-                Genres = new List<string>(),
-                PlayCounts = new List<UserStat>(),
-                SkipCounts = new List<UserStat>(),
-                Ratings = new List<UserStat>(),
-                ServerURL = "",
-                DateAdded = DateTime.UtcNow,
-                ArtistBannerArtDefault = 0,
-                ArtistPfpDefault = 0,
-            };
-
-            ArtistsCollection.InsertOne(artist);
-
-            args.SendEvent($"Artist created {artist._id}", 200, Program.mWebApi);
+            var args = new WebApiEventArgs("api/artist/create", UserId, new Dictionary<string, object>() { { "name", name } });
+            if (string.IsNullOrWhiteSpace(name)) return new ObjectResult("An artist needs a name.") { StatusCode = 400 };
+            var artist = await LibraryEditor.FindOrCreateArtist(name.Trim());
+            args.SendEvent($"Artist {artist._id}", 200, Program.mWebApi);
             return new ObjectResult(artist._id) { StatusCode = 200 };
         }
 
+        /// <summary>Deletes tracks and their files, after the deletion wait. Until then they can be recovered.</summary>
+        /// <param name="ids">The ids of the tracks.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        /// <response code="200">The tracks left the library and will be deleted when the wait is over.</response>
+        /// <response code="404">None of the tracks were found.</response>
+        /// <response code="409">A library scan is running.</response>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("track/delete")]
+        public Task<IActionResult> DeleteTracks([FromQuery] List<string> ids) =>
+            Run("api/track/delete", new() { { "ids", ids } }, () => LibraryEditor.DeleteTracks(ids, UserId));
+
+        /// <summary>Deletes an album: all its tracks and their files, after the deletion wait. Until then it can be recovered.</summary>
+        /// <param name="id">The id of the album.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("album/delete")]
+        public Task<IActionResult> DeleteAlbum(string id) =>
+            Run("api/album/delete", new() { { "id", id } }, () => LibraryEditor.DeleteAlbum(id, UserId));
+
         /// <summary>
-        /// Delete an Artist.
+        /// Deletes an artist: their releases (albums they're the album artist of) and tracks only they're credited on,
+        /// with the files, after the deletion wait. On other artists' tracks they're only taken off the credits.
         /// </summary>
         /// <param name="id">The id of the artist.</param>
         /// <remarks>
         /// ### Authorization: JWT
         /// - **Valid roles**: Admin
         /// </remarks>
-        /// <returns>Returns an object result indicating the success or failure of the operation.</returns>
-        /// <response code="200">On successful creation of the artist.</response>
-        /// <response code="401">If the user does not have permission to perform this action.</response>
-        /// <response code="404">If the artist cannot be found.</response>
         [Authorize(Roles = "Admin")]
         [HttpPost("artist/delete")]
-        public ObjectResult DeleteArtist(string id)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/artist/delete", curId, new Dictionary<string, object>()
-            {
-                { "id", id }
-            });
+        public Task<IActionResult> DeleteArtist(string id) =>
+            Run("api/artist/delete", new() { { "id", id } }, () => LibraryEditor.DeleteArtist(id, UserId));
 
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var AlbumsCollection = mongoDatabase.GetCollection<Album>("Albums");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-            var TracksCollection = mongoDatabase.GetCollection<Track>("Tracks");
+        /// <summary>Tracks waiting to be deleted, soonest first, with the seconds left to recover them.</summary>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        [Authorize(Roles = "Admin")]
+        [HttpGet("trash")]
+        public IActionResult ListTrash() => Ok(LibraryEditor.ListTrash());
 
-            var artist = ArtistsCollection.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if(artist == null)
-            {
-                new ObjectResult("Artist not found") { StatusCode = 404 };
-            }
-
-            var page = 0;
-            var count = 100;
-            while (true)
-            {
-                var albums = AlbumsCollection.Find(Builders<Album>.Filter.Empty).Skip(page * count).Limit(count).ToList();
-                bool update = false;
-                foreach (var album in albums)
-                {
-                    update = false;
-                    if (album.AlbumArtists.Any(x => x._id == id))
-                    {
-                        album.AlbumArtists.Remove(album.AlbumArtists.Where(x => x._id == id).FirstOrDefault());
-                        update = true;
-                    }
-
-                    if (album.ContributingArtists.Any(x => x._id == id))
-                    {
-                        album.ContributingArtists.Remove(album.ContributingArtists.Where(x => x._id == id).FirstOrDefault());
-                        update = true;
-                    }
-
-                    if (update)
-                    {
-                        AlbumsCollection.ReplaceOne(Builders<Album>.Filter.Eq(x => x._id, album._id), album);
-                    }
-                }
-
-                page++;
-                if (albums.Count() != 100)
-                {
-                    break;
-                }
-            }
-            page = 0;
-            while (true)
-            {
-                var tracks = TracksCollection.Find(Builders<Track>.Filter.Empty).Skip(page * count).Limit(count).ToList();
-                foreach (var track in tracks)
-                {
-                    if (track.TrackArtists.Any(x=>x._id == id))
-                    {
-                        track.TrackArtists.Remove(track.TrackArtists.Where(x => x._id == id).FirstOrDefault());
-                        TracksCollection.ReplaceOne(Builders<Track>.Filter.Eq(x => x._id, track._id), track);
-                    }
-                }
-
-                page++;
-                if (tracks.Count() != 100)
-                {
-                    break;
-                }
-            }
-            page = 0;
-            while (true)
-            {
-                var artists = ArtistsCollection.Find(Builders<Artist>.Filter.Empty).Skip(page * count).Limit(count).ToList();
-                foreach (var a in artists)
-                {
-                    if (a.ConnectedArtists.Any(x=>x._id == id))
-                    {
-                        a.ConnectedArtists.Remove(a.ConnectedArtists.Where(x => x._id == id).FirstOrDefault());
-                        ArtistsCollection.ReplaceOne(Builders<Artist>.Filter.Eq(x => x._id, a._id), a);
-                    }
-                }
-
-                page++;
-                if (artists.Count() != 100)
-                {
-                    break;
-                }
-            }
-
-            foreach (var path in artist.ArtistPfpPaths)
-            {
-                try
-                {
-                    System.IO.File.Delete(Services.SafePath.Combine($"{StateManager.melonPath}/ArtistPfps", path));
-                }
-                catch (Exception)
-                {
-
-                }
-            }
-            foreach (var path in artist.ArtistBannerPaths)
-            {
-                try
-                {
-                    System.IO.File.Delete(Services.SafePath.Combine($"{StateManager.melonPath}/ArtistBanners", path));
-                }
-                catch (Exception)
-                {
-
-                }
-            }
-
-            ArtistsCollection.DeleteOne(Builders<Artist>.Filter.Eq(x => x._id, id));
-
-            args.SendEvent($"Artist deleted {artist._id}", 200, Program.mWebApi);
-            return new ObjectResult("Artist deleted") { StatusCode = 200 };
-        }
-
+        /// <summary>Puts tracks waiting to be deleted back in the library, with their album and artists.</summary>
+        /// <param name="ids">The ids of the tracks.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        /// <response code="404">None of the tracks are waiting to be deleted (too late, or never deleted).</response>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("trash/recover")]
+        public Task<IActionResult> Recover([FromQuery] List<string> ids) =>
+            Run("api/trash/recover", new() { { "ids", ids } }, () => LibraryEditor.Recover(ids, UserId));
     }
 }

@@ -56,6 +56,8 @@ namespace Melon.LocalClasses
         private static ConcurrentDictionary<string, byte> untaggedAlbumArtist = new();
         /// <summary>Tracks read this scan with neither an album nor an artist tag (often a broken or untagged file).</summary>
         private static ConcurrentDictionary<string, byte> taglessFiles = new();
+        /// <summary>Files of tracks waiting to be deleted. They stay out of the library until they're purged or recovered.</summary>
+        private static HashSet<string> trashedPaths = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>
         /// Artist names that have a comma in them ("Tyler, The Creator"). The "," separator never splits these. The list
         /// grows from multi-artist tags (ARTISTS), which give each name whole.
@@ -154,6 +156,11 @@ namespace Melon.LocalClasses
             var statsCollection = newMelonDB.GetCollection<PlayStat>("Stats");
             statsCollection.DeleteMany(Builders<PlayStat>.Filter.Empty);
 
+            // A reset starts over from the files: pending deletions are called off (no file is deleted), and queued
+            // tag writes and the edit history go with the library they belonged to.
+            foreach (var name in new[] { "Trash", "TrashDocs", "RemovedTracks", "TagJobs", "Edits" })
+                newMelonDB.DropCollection(name);
+
             if (Directory.Exists($"{StateManager.melonPath}/AlbumArts/"))
             {
                 foreach (var file in Directory.GetFiles($"{StateManager.melonPath}/AlbumArts/"))
@@ -251,6 +258,12 @@ namespace Melon.LocalClasses
                 return;
             }
             CurrentStatus = StateManager.StringsManager.GetString("LoadDbStatus");
+
+            // An edit in progress finishes first, and its files are written before anything is read, so the scan
+            // reads what the edit set (and doesn't load a library that's about to change under it).
+            LibraryEditor.WaitForEdits();
+            TagWriter.Drain();
+            trashedPaths = LibraryEditor.TrashedPaths().Select(NormalizePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             // Get MongoDB collections into memory
             newMelonDB = StateManager.DbClient.GetDatabase("Melon");
@@ -480,7 +493,7 @@ namespace Melon.LocalClasses
         /// full read even when a quick scan is asked for. 2: album artist / singles / numbering / release-type rules.
         /// 3: albums with no album artist tag are grouped per folder (compilations and mixes stay whole).
         /// </summary>
-        public const int ScannerVersion = 5;
+        public const int ScannerVersion = 6;
 
         private static List<string> ScanFolder(string path, bool skip)
         {
@@ -523,8 +536,8 @@ namespace Melon.LocalClasses
         {
             try
             {
-                // Move on if the file is not an audio file
-                if (!IsAudioFile(file))
+                // Move on if the file is not an audio file, or is waiting to be deleted (it's out of the library).
+                if (!IsAudioFile(file) || trashedPaths.Contains(NormalizePath(file)))
                 {
                     ScannedFiles++;
                     return;
@@ -554,7 +567,9 @@ namespace Melon.LocalClasses
                 // No album tag: the track is its own single, named after the track.
                 bool noAlbum = string.IsNullOrWhiteSpace(fileMetadata.Album);
                 string albumName = noAlbum ? title : fileMetadata.Album.Trim();
-                string releaseType = fileMetadata.AdditionalFields.TryGetValue("RELEASETYPE", out var rt) && !string.IsNullOrWhiteSpace(rt)
+                // Taggers name these differently by format ("RELEASETYPE" in FLAC, "MusicBrainz Album Type" in MP3).
+                string rt = TagWriter.Field(fileMetadata, "RELEASETYPE", "MusicBrainz Album Type");
+                string releaseType = !string.IsNullOrWhiteSpace(rt)
                     ? ScannerInference.NormalizeReleaseType(rt)
                     : (noAlbum ? "single" : "");
 
@@ -585,7 +600,7 @@ namespace Melon.LocalClasses
                 album.TotalDiscs = numbers.DiscTotal;
                 album.TotalTracks = numbers.TrackTotal;
                 album.Publisher = fileMetadata.Publisher ?? "";
-                album.ReleaseStatus = fileMetadata.AdditionalFields.TryGetValue("RELEASESTATUS", out var rs) ? rs : "";
+                album.ReleaseStatus = TagWriter.Field(fileMetadata, "RELEASESTATUS", "MusicBrainz Album Status");
                 album.ReleaseType = releaseType;
                 album.ReleaseDate = fileMetadata.Date ?? DateTime.MinValue;
                 album.AlbumGenres = trackGenres;
@@ -605,8 +620,8 @@ namespace Melon.LocalClasses
                     Channels = fileMetadata.ChannelsArrangement?.NbChannels.ToString() ?? "",
                     BitsPerSample = fileMetadata.BitDepth.ToString(),
                     Disc = numbers.Disc,
-                    MusicBrainzID = fileMetadata.AdditionalFields.TryGetValue("MUSICBRAINZ_RELEASETRACKID", out var mbId) ? mbId : "",
-                    ISRC = fileMetadata.AdditionalFields.TryGetValue("ISRC", out var isrc) ? isrc : "",
+                    MusicBrainzID = TagWriter.Field(fileMetadata, "MUSICBRAINZ_RELEASETRACKID", "MusicBrainz Release Track Id"),
+                    ISRC = TagWriter.Field(fileMetadata, "ISRC", "TSRC"),
                     Year = fileMetadata.Year?.ToString() ?? "",
                     Ratings = new List<UserStat>(),
                     PlayCounts = new List<UserStat>(),

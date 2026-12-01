@@ -88,7 +88,8 @@ internal sealed partial class Controller
             new Card(T("Status"), T(s.DatabaseConnected ? "Connected" : "Disconnected"),
                 settings.MongoServers.Length > 0 ? string.Join(", ", settings.MongoServers) : null, Dot: s.DatabaseConnected ? Tone.Good : Tone.Danger),
             new Card(T("Backups"), $"{backups.Length:N0}", backups.Length > 0 ? T("Latest") + " " + backups.Max() : T("None yet")),
-            new Card(T("Queue cleanup"), settings.QueueCleanupHours < 0 ? T("Off") : $"{settings.QueueCleanupHours:0.#} h", T("Removes stale play queues"))], 24));
+            new Card(T("Queue cleanup"), settings.QueueCleanupHours < 0 ? T("Off") : $"{settings.QueueCleanupHours:0.#} h", T("Removes stale play queues")),
+            new Card(T("Deletion wait"), $"{settings.DeletionGraceMinutes:0.#} min", T("Deleted tracks can be recovered until then"))], 24));
 
         page.Items.Add(Entry.Header(T("Connection")));
         page.Items.Add(Action("Change connection", async () =>
@@ -121,6 +122,13 @@ internal sealed partial class Controller
             var value = await ui.Input(T("Queue cleanup frequency (hours)"), settings.QueueCleanupHours.ToString(CultureInfo.CurrentCulture), help: T("Use −1 to disable cleanup."));
             if (!double.TryParse(value, out double hours) || !double.IsFinite(hours)) throw new ArgumentException(T("Enter valid hours."));
             await Write(nameof(Admin.SetQueueCleanupHours), new { hours });
+        }));
+        page.Items.Add(Setting("Deletion wait (minutes)", settings.DeletionGraceMinutes.ToString(CultureInfo.CurrentCulture), async () =>
+        {
+            var value = await ui.Input(T("Deletion wait (minutes)"), settings.DeletionGraceMinutes.ToString(CultureInfo.CurrentCulture),
+                help: T("How long a deleted track can be recovered before its file is deleted. 0 to 43200."));
+            if (!double.TryParse(value, out double minutes) || !double.IsFinite(minutes)) throw new ArgumentException(T("Enter valid minutes."));
+            await Write(nameof(Admin.SetDeletionGraceMinutes), new { minutes });
         }));
         if (!s.DatabaseConnected) return;
         page.Items.Add(Entry.Header(T("Transfer")));

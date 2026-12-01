@@ -16,7 +16,8 @@ public record Appearance(string Language, bool UseMenuColor, int Text, int Shade
 public record ControllerSettings(string[] LibraryPaths, string[] ArtistSplitIndicators,
     string[] GenreSplitIndicators, double QueueCleanupHours, string ListeningUrl,
     string? CertificatePath, Appearance Appearance, string[] MongoServers, bool RestartRequired,
-    int ArtUploadMegabytes = 20, int PlaylistImportMegabytes = 2, int LogFileMegabytes = 100, int LogFilesKept = 5);
+    int ArtUploadMegabytes = 20, int PlaylistImportMegabytes = 2, int LogFileMegabytes = 100, int LogFilesKept = 5,
+    double DeletionGraceMinutes = 30);
 public record ManagedUser(string Id, string Username, string Role);
 /// <param name="Link">For invites: the link to encode in a QR code. It carries the server's addresses and certificate fingerprint.</param>
 public record AccessCode(string Code, DateTime ExpiresUtc, string? Link = null);
@@ -144,6 +145,8 @@ public interface IMelonAdministration
     void SetArtistSplitIndicators(string[] indicators);
     void SetGenreSplitIndicators(string[] indicators);
     void SetQueueCleanupHours(double hours);
+    /// <summary>Minutes a deleted track can still be recovered before its file is deleted (0–43200, 30 days).</summary>
+    void SetDeletionGraceMinutes(double minutes);
     /// <summary>Upload size limits in megabytes (artwork 1–200, playlist imports 1–100). Not exposed over the web API.</summary>
     void SetUploadLimits(int artMegabytes, int playlistMegabytes);
     /// <summary>Server log size: megabytes per file (1–1024) and files kept (1–100). Applies after a restart.</summary>

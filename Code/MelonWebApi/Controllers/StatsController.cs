@@ -736,7 +736,9 @@ namespace MelonWebApi.Controllers
                                              .Limit(count)
                                              .ToList();
 
-            var tracks = recentStats.Select(stat => new { stat.TrackId, stat.LogDate });
+            // A deleted track keeps its place in history, marked as removed.
+            var removed = LibraryEditor.RemovedIds(recentStats.Select(s => s.TrackId).Distinct());
+            var tracks = recentStats.Select(stat => new { stat.TrackId, stat.LogDate, Removed = removed.Contains(stat.TrackId) });
 
             args.SendEvent("Recent tracks sent", 200, Program.mWebApi);
             return new ObjectResult(tracks) { StatusCode = 200 };

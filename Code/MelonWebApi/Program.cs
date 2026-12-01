@@ -109,6 +109,8 @@ namespace MelonWebApi
                 var control = new LocalControllerServer(admin, LocalControllerClient.GetPipeName(StateManager.melonPath)).RunAsync(stopping.Token);
                 var cleaner = Task.CompletedTask;
                 var network = Task.CompletedTask;
+                var tagWriter = Task.CompletedTask;
+                var purge = Task.CompletedTask;
                 try
                 {
                     if (control.IsFaulted) await control;
@@ -117,6 +119,8 @@ namespace MelonWebApi
                     admin.ReloadPlugins(true);
                     cleaner = QueuesCleaner.RunAsync(stopping.Token);
                     network = RemoteAccessService.RunAsync(stopping.Token);
+                    tagWriter = TagWriter.RunAsync(stopping.Token);
+                    purge = LibraryEditor.RunPurgeAsync(stopping.Token);
                     var web = RunWebAsync(stopping.Token);
                     if (await Task.WhenAny(web, control) == control)
                     {
@@ -130,6 +134,8 @@ namespace MelonWebApi
                     stopping.Cancel();
                     await control;
                     await cleaner;
+                    await tagWriter;
+                    await purge;
                     try { await network; } catch (Exception ex) { Log.Warning(ex, "Remote Access stopped with an error."); }
                     while (MelonScanner.Scanning) await Task.Delay(100);
                     admin.UnloadPlugins();
