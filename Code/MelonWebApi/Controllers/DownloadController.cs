@@ -133,12 +133,14 @@ namespace MelonWebApi.Controllers
         }
         /// <summary>
         /// The track re-encoded at <paramref name="transcodeBitrate"/> kbps, with the EQ filter <paramref name="eq"/> applied
-        /// when given. <paramref name="format"/> is "mp3" (default, 32-320 kbps) or "opus" (Ogg Opus, 16-256 kbps, default
-        /// 128): Opus sounds about as good as MP3 at roughly half the bitrate, for metered or slow connections.
+        /// when given. <paramref name="format"/> is "mp3" (default, 32-320 kbps) or "opus" (16-256 kbps, default 128): Opus
+        /// sounds about as good as MP3 at roughly half the bitrate, for metered or slow connections. Opus comes in
+        /// <paramref name="container"/> "ogg" (default) or "caf": Apple devices can't open Ogg, but play Opus in CAF
+        /// natively and gaplessly (the encoder's start-up delay is recorded for the player to trim).
         /// </summary>
         [Authorize(Roles = "Admin,User")]
         [HttpGet("track-transcode")]
-        public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3")
+        public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3", string container = "ogg")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -147,7 +149,8 @@ namespace MelonWebApi.Controllers
             {
                 { "id", id },
                 { "eq", eq },
-                { "format", format }
+                { "format", format },
+                { "container", container }
             });
 
             format = (format ?? "mp3").Trim().ToLowerInvariant();
@@ -156,6 +159,14 @@ namespace MelonWebApi.Controllers
                 args.SendEvent("Unsupported transcode format", 400, Program.mWebApi);
                 return BadRequest("format must be mp3 or opus.");
             }
+            container = (container ?? "ogg").Trim().ToLowerInvariant();
+            if (format == "opus" && container != "ogg" && container != "caf")
+            {
+                args.SendEvent("Unsupported transcode container", 400, Program.mWebApi);
+                return BadRequest("container must be ogg or caf.");
+            }
+            // MP3 has only the one container; asking for "caf" with it is ignored.
+            bool caf = format == "opus" && container == "caf";
 
             var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
             var mongoDatabase = mongoClient.GetDatabase("Melon");
@@ -188,7 +199,7 @@ namespace MelonWebApi.Controllers
             }
 
             // Only the extension changes ("Love.mp3.flac" used to become "Love.flac.flac" -> "Love.mp3.mp3").
-            string filename = Path.ChangeExtension(Path.GetFileName(track.Path), format == "opus" ? "opus" : "mp3");
+            string filename = Path.ChangeExtension(Path.GetFileName(track.Path), caf ? "caf" : format == "opus" ? "opus" : "mp3");
 
             if (format == "opus")
             {
@@ -201,7 +212,7 @@ namespace MelonWebApi.Controllers
             // browsers) issue several Range requests per track; previously each one re-encoded the whole file in
             // memory before sending a byte, which could stall playback start for many seconds under load.
             string cached;
-            try { cached = await TranscodeCache.GetAsync(track._id, track.Path, transcodeBitrate, eqSettings, format, HttpContext.RequestAborted); }
+            try { cached = await TranscodeCache.GetAsync(track._id, track.Path, transcodeBitrate, eqSettings, caf ? "opus-caf" : format, HttpContext.RequestAborted); }
             catch (OperationCanceledException) { return new EmptyResult(); }
             catch (InvalidOperationException ex) when (ex.Message.Contains("ffmpeg", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("ffprobe", StringComparison.OrdinalIgnoreCase))
             {
@@ -217,7 +228,7 @@ namespace MelonWebApi.Controllers
             }
 
             args.SendEvent("Track file sent", 200, Program.mWebApi);
-            return new FileStreamResult(new FileStream(cached, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true), format == "opus" ? "audio/ogg; codecs=opus" : "audio/mpeg")
+            return new FileStreamResult(new FileStream(cached, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true), caf ? "audio/x-caf" : format == "opus" ? "audio/ogg; codecs=opus" : "audio/mpeg")
             {
                 EnableRangeProcessing = true,
                 FileDownloadName = filename
@@ -611,7 +622,10 @@ namespace MelonWebApi.Controllers
             }
         }
     }
-    /// <summary>Per-track transcode cache (one encode per id+format+bitrate+EQ, shared by concurrent requests, LRU-trimmed).</summary>
+    /// <summary>
+    /// Per-track transcode cache (one encode per id+format+bitrate+EQ, shared by concurrent requests, LRU-trimmed).
+    /// Formats: "mp3", "opus" (Ogg Opus) and "opus-caf" (Opus in Apple's CAF).
+    /// </summary>
     internal static class TranscodeCache
     {
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> _inflight = new();
@@ -625,11 +639,19 @@ namespace MelonWebApi.Controllers
             // The EQ part is a hash of the filter's sound settings, so editing a filter gets a fresh encode.
             var eqKey = eq == null ? "" : "_eq" + EqFilters.Fingerprint(eq);
             // "_g": encodes from before the gapless header was written are left for Trim to clear, not served.
-            var dest = format == "opus"
-                ? Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}.opus")
-                : Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_g.mp3");
+            var dest = format switch
+            {
+                "opus" => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}.opus"),
+                "opus-caf" => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}.caf"),
+                _ => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_g.mp3"),
+            };
             if (File.Exists(dest)) { try { File.SetLastAccessTimeUtc(dest, DateTime.UtcNow); } catch { } return dest; }
-            var lazy = _inflight.GetOrAdd(dest, d => new Lazy<Task<string>>(() => Task.Run(() => format == "opus" ? EncodeOpus(sourcePath, d, kbps, eq) : Encode(sourcePath, d, kbps, eq))));
+            var lazy = _inflight.GetOrAdd(dest, d => new Lazy<Task<string>>(() => Task.Run(() => format switch
+            {
+                "opus" => EncodeOpus(sourcePath, d, kbps, eq, caf: false),
+                "opus-caf" => EncodeOpus(sourcePath, d, kbps, eq, caf: true),
+                _ => Encode(sourcePath, d, kbps, eq),
+            })));
             try { return await lazy.Value.WaitAsync(ct); }
             finally { if (lazy.Value.IsCompleted) _inflight.TryRemove(dest, out _); }
         }
@@ -671,10 +693,11 @@ namespace MelonWebApi.Controllers
         }
 
         /// <summary>
-        /// Ogg Opus at <paramref name="kbps"/>. Opus runs at 48 kHz, so other rates are resampled; more than two channels
-        /// are folded down to stereo (front left/right plus half the centre), which is what a phone on mobile data plays.
+        /// Opus at <paramref name="kbps"/>, in Ogg or (<paramref name="caf"/>) in CAF. Opus runs at 48 kHz, so other rates
+        /// are resampled; more than two channels are folded down to stereo (front left/right plus half the centre),
+        /// which is what a phone on mobile data plays.
         /// </summary>
-        private static string EncodeOpus(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq)
+        private static string EncodeOpus(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq, bool caf)
         {
             var part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
             try
@@ -694,13 +717,20 @@ namespace MelonWebApi.Controllers
                     encoder.SignalType = OpusSignal.OPUS_SIGNAL_MUSIC;
 
                     using var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
-                    var tags = new OpusTags();
-                    tags.Fields["ENCODER"] = "Melon";
-                    var ogg = new OpusOggWriteStream(encoder, fs, tags, 48000, 5, true);
-                    var buffer = new float[48000 / 10 * channels]; // 100 ms
-                    int read;
-                    while ((read = source.Read(buffer, 0, buffer.Length)) > 0) ogg.WriteSamples(buffer, 0, read / channels);
-                    ogg.Finish();
+                    if (caf)
+                    {
+                        OpusCaf.Write(fs, encoder, source, channels);
+                    }
+                    else
+                    {
+                        var tags = new OpusTags();
+                        tags.Fields["ENCODER"] = "Melon";
+                        var ogg = new OpusOggWriteStream(encoder, fs, tags, 48000, 5, true);
+                        var buffer = new float[48000 / 10 * channels]; // 100 ms
+                        int read;
+                        while ((read = source.Read(buffer, 0, buffer.Length)) > 0) ogg.WriteSamples(buffer, 0, read / channels);
+                        ogg.Finish();
+                    }
                 }
                 File.Move(part, dest, true);
             }
@@ -711,6 +741,119 @@ namespace MelonWebApi.Controllers
             }
             _ = Task.Run(Trim);
             return dest;
+        }
+
+        /// <summary>
+        /// Opus in a Core Audio Format file, which Apple's players open natively. Every packet is one 20 ms frame (960
+        /// samples at 48 kHz). The packet table records the encoder's look-ahead as priming frames and the padding at the
+        /// end as remainder frames, so a player trims both and songs join without a gap. The magic cookie is the
+        /// standard OpusHead, as other CAF Opus writers use.
+        /// </summary>
+        internal static class OpusCaf
+        {
+            private const int Frame = 960;
+
+            public static void Write(Stream output, Concentus.IOpusEncoder encoder, ISampleProvider source, int channels)
+            {
+                int lookahead = encoder.Lookahead;
+                var pcm = new float[Frame * channels];
+                var packet = new byte[4000];
+                var packets = new List<byte[]>();
+                int filled = 0;
+                long samples = 0;
+
+                void EncodeFrame()
+                {
+                    int len = encoder.Encode(pcm, Frame, packet, packet.Length);
+                    packets.Add(packet.AsSpan(0, len).ToArray());
+                    filled = 0;
+                }
+
+                var chunk = new float[48000 / 10 * channels]; // 100 ms
+                int read;
+                while ((read = source.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    read -= read % channels;
+                    samples += read / channels;
+                    int pos = 0;
+                    while (pos < read)
+                    {
+                        int n = Math.Min(read - pos, pcm.Length - filled);
+                        Array.Copy(chunk, pos, pcm, filled, n);
+                        filled += n;
+                        pos += n;
+                        if (filled == pcm.Length) EncodeFrame();
+                    }
+                }
+                // Pad with silence until the encoder has let out the last real sample (it runs look-ahead behind).
+                while (filled > 0 || (long)packets.Count * Frame < samples + lookahead)
+                {
+                    Array.Clear(pcm, filled, pcm.Length - filled);
+                    filled = pcm.Length;
+                    EncodeFrame();
+                }
+
+                long remainder = (long)packets.Count * Frame - lookahead - samples;
+                var table = new MemoryStream();
+                foreach (var p in packets) WriteVarint(table, p.Length);
+                long dataBytes = 0;
+                foreach (var p in packets) dataBytes += p.Length;
+
+                var w = new BinaryWriter(output);
+                // File header.
+                w.Write("caff"u8);
+                BigEndian16(w, 1);
+                BigEndian16(w, 0);
+                // Stream description.
+                Chunk(w, "desc", 32);
+                BigEndian64(w, BitConverter.DoubleToInt64Bits(48000.0));
+                w.Write("opus"u8);
+                BigEndian32(w, 0);                  // format flags
+                BigEndian32(w, 0);                  // bytes per packet: variable
+                BigEndian32(w, Frame);              // frames per packet
+                BigEndian32(w, (uint)channels);
+                BigEndian32(w, 0);                  // bits per channel: compressed
+                // Magic cookie: OpusHead (little-endian fields, as in Ogg).
+                var head = new byte[19];
+                "OpusHead"u8.CopyTo(head);
+                head[8] = 1;
+                head[9] = (byte)channels;
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(head.AsSpan(10), (ushort)lookahead);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(12), 48000);
+                // Output gain 0, channel mapping family 0 (mono or stereo).
+                Chunk(w, "kuki", head.Length);
+                w.Write(head);
+                // Packet table: counts, then each packet's size.
+                Chunk(w, "pakt", 24 + table.Length);
+                BigEndian64(w, packets.Count);
+                BigEndian64(w, samples);            // valid frames
+                BigEndian32(w, (uint)lookahead);    // priming frames
+                BigEndian32(w, (uint)remainder);    // remainder frames
+                w.Write(table.ToArray());
+                // Audio data.
+                Chunk(w, "data", 4 + dataBytes);
+                BigEndian32(w, 0);                  // edit count
+                foreach (var p in packets) w.Write(p);
+                w.Flush();
+            }
+
+            private static void Chunk(BinaryWriter w, string type, long size)
+            {
+                w.Write(System.Text.Encoding.ASCII.GetBytes(type));
+                BigEndian64(w, size);
+            }
+            private static void BigEndian16(BinaryWriter w, ushort v) { Span<byte> b = stackalloc byte[2]; System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(b, v); w.Write(b); }
+            private static void BigEndian32(BinaryWriter w, uint v) { Span<byte> b = stackalloc byte[4]; System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b, v); w.Write(b); }
+            private static void BigEndian64(BinaryWriter w, long v) { Span<byte> b = stackalloc byte[8]; System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(b, v); w.Write(b); }
+
+            /// <summary>CAF's variable-length integer: 7 bits a byte, most significant first, high bit set on all but the last.</summary>
+            private static void WriteVarint(Stream s, long v)
+            {
+                Span<byte> tmp = stackalloc byte[10];
+                int n = 0;
+                do { tmp[n++] = (byte)(v & 0x7F); v >>= 7; } while (v > 0);
+                for (int i = n - 1; i >= 0; i--) s.WriteByte((byte)(tmp[i] | (i > 0 ? 0x80 : 0)));
+            }
         }
 
         /// <summary>Surround to stereo: L + 0.7 C (+ 0.5 side/rear L), R likewise, for the usual WAVE channel order.</summary>
@@ -761,7 +904,7 @@ namespace MelonWebApi.Controllers
         {
             try
             {
-                var files = new DirectoryInfo(Dir).EnumerateFiles().Where(f => f.Extension is ".mp3" or ".opus").OrderBy(f => f.LastAccessTimeUtc).ToList();
+                var files = new DirectoryInfo(Dir).EnumerateFiles().Where(f => f.Extension is ".mp3" or ".opus" or ".caf").OrderBy(f => f.LastAccessTimeUtc).ToList();
                 long total = files.Sum(f => f.Length);
                 foreach (var f in files)
                 {
