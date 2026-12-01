@@ -54,6 +54,19 @@ namespace Melon.LocalClasses
         /// (see SettleUntaggedAlbums) so a mix or compilation isn't split into one album per track artist.
         /// </summary>
         private static ConcurrentDictionary<string, byte> untaggedAlbumArtist = new();
+        /// <summary>Tracks read this scan with neither an album nor an artist tag (often a broken or untagged file).</summary>
+        private static ConcurrentDictionary<string, byte> taglessFiles = new();
+        /// <summary>
+        /// Artist names that have a comma in them ("Tyler, The Creator"). The "," separator never splits these. The list
+        /// grows from multi-artist tags (ARTISTS), which give each name whole.
+        /// </summary>
+        private static readonly string[] KnownCommaNames =
+        [
+            "Tyler, The Creator", "Earth, Wind & Fire", "Crosby, Stills, Nash & Young", "Crosby, Stills & Nash",
+            "Emerson, Lake & Palmer", "Blood, Sweat & Tears", "Peter, Paul and Mary", "Now, Now", "nothing,nowhere."
+        ];
+        private static ConcurrentDictionary<string, byte> commaNames =
+            new(KnownCommaNames.Select(n => KeyValuePair.Create(n, (byte)0)), StringComparer.OrdinalIgnoreCase);
         public const string VariousArtistsName = "Various Artists";
         private static IMongoDatabase newMelonDB { get; set; }
         private static IMongoCollection<Artist> artistsCollection { get; set; }
@@ -236,6 +249,7 @@ namespace Melon.LocalClasses
             LoadLibrary();
             guessedThisScan = new HashSet<string>();
             untaggedAlbumArtist = new ConcurrentDictionary<string, byte>();
+            taglessFiles = new ConcurrentDictionary<string, byte>();
             // Failed files have no track, so every scan reads them again and logs them afresh; old entries would only
             // pile up (and keep listing files that have since been fixed).
             newMelonDB.GetCollection<FailedFile>("FailedFiles").DeleteMany(Builders<FailedFile>.Filter.Empty);
@@ -324,7 +338,7 @@ namespace Melon.LocalClasses
 
             // Albums with no album artist tag were settled with the tracks read so far; settle them again now every
             // track is in, in case a chunk only had part of a folder. Albums left with no tracks are swept below.
-            var resettled = SettleUntaggedAlbums(untaggedAlbumArtist.Keys.ToList());
+            var resettled = SettleUntaggedAlbums(untaggedAlbumArtist.Keys.ToList()).Concat(AdoptFolderAlbums(taglessFiles.Keys.ToList())).Distinct().ToList();
             if (resettled.Count > 0) CommitTracks(resettled);
 
             // Delete any documents that should no longer exist
@@ -381,10 +395,13 @@ namespace Melon.LocalClasses
         {
             var dbAlbums = albumsCollection.AsQueryable().ToList();
             var albumsById = dbAlbums.GroupBy(a => a._id).ToDictionary(g => g.Key, g => g.First());
+            // Names match ignoring case, so "keshi" and "Keshi" are one artist and one album.
             albums = new ConcurrentDictionary<string, Album>(dbAlbums.GroupBy(AlbumKey).Select(g => KeyValuePair.Create(g.Key, g.First())));
-            albumsByName = new ConcurrentDictionary<string, List<Album>>(dbAlbums.GroupBy(a => a.Name ?? "").Select(g => KeyValuePair.Create(g.Key, g.ToList())));
+            albumsByName = new ConcurrentDictionary<string, List<Album>>(dbAlbums.GroupBy(a => a.Name ?? "", StringComparer.OrdinalIgnoreCase)
+                                                                               .Select(g => KeyValuePair.Create(g.Key, g.ToList())), StringComparer.OrdinalIgnoreCase);
             artists = new ConcurrentDictionary<string, Artist>(artistsCollection.AsQueryable().ToList()
-                                                                .GroupBy(a => a.Name ?? "").Select(g => KeyValuePair.Create(g.Key, g.First())));
+                                                                .GroupBy(a => a.Name ?? "", StringComparer.OrdinalIgnoreCase)
+                                                                .Select(g => KeyValuePair.Create(g.Key, g.First())), StringComparer.OrdinalIgnoreCase);
 
             tracks = new ConcurrentDictionary<string, ProtoTrack>();
             foreach (var t in tracksCollection.AsQueryable())
@@ -416,7 +433,7 @@ namespace Melon.LocalClasses
         /// full read even when a quick scan is asked for. 2: album artist / singles / numbering / release-type rules.
         /// 3: albums with no album artist tag are grouped per folder (compilations and mixes stay whole).
         /// </summary>
-        public const int ScannerVersion = 3;
+        public const int ScannerVersion = 4;
 
         private static List<string> ScanFolder(string path, bool skip)
         {
@@ -474,11 +491,16 @@ namespace Melon.LocalClasses
 
                 string unknownArtist = StateManager.StringsManager.GetString("UnknownArtistStatus");
                 string title = ScannerInference.Title(fileMetadata.Title, file);
-                List<string> trackArtists = SplitArtists(fileMetadata.Artist ?? "");
+                // A multi-artist tag (ARTISTS, written by Picard and others) already lists each name whole, so it wins
+                // over splitting the display ARTIST tag.
+                var taggedArtists = MultiArtistTag(fileMetadata, "ARTISTS", "WM/ARTISTS");
+                var taggedAlbumArtists = MultiArtistTag(fileMetadata, "ALBUMARTISTS", "ALBUM_ARTISTS", "WM/ALBUMARTISTS");
+                List<string> trackArtists = taggedArtists ?? SplitArtists(fileMetadata.Artist ?? "");
                 // No album artist tag: the release belongs to the track's (first) artist, not "Unknown Artist".
-                List<string> albumArtists = string.IsNullOrWhiteSpace(fileMetadata.AlbumArtist)
-                    ? trackArtists.Take(1).ToList()
-                    : SplitArtists(fileMetadata.AlbumArtist);
+                List<string> albumArtists = taggedAlbumArtists
+                    ?? (string.IsNullOrWhiteSpace(fileMetadata.AlbumArtist)
+                        ? trackArtists.Take(1).ToList()
+                        : SplitArtists(fileMetadata.AlbumArtist));
                 if (albumArtists.Count == 0) albumArtists.Add(unknownArtist);
                 List<string> trackGenres = SplitGenres(fileMetadata.Genre ?? "");
 
@@ -496,6 +518,8 @@ namespace Melon.LocalClasses
                     albumArtists = new List<string>() { VariousArtistsName };
                 else if (noAlbumArtistTag && !noAlbum) untaggedAlbumArtist[path] = 0;
                 else untaggedAlbumArtist.TryRemove(path, out _);
+                if (noAlbum && string.IsNullOrWhiteSpace(fileMetadata.Artist)) taglessFiles[path] = 0;
+                else taglessFiles.TryRemove(path, out _);
 
                 var album = NewAlbum(albumName, albumArtists, trackArtists);
                 album.TotalDiscs = numbers.DiscTotal;
@@ -645,32 +669,78 @@ namespace Melon.LocalClasses
             {
                 var members = group.ToList();
                 var top = members.SelectMany(t => (t.TrackArtists ?? new()).Select(a => a.Name).Distinct())
-                                 .GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault();
+                                 .GroupBy(n => n, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).FirstOrDefault();
                 string owner = top != null && top.Count() * 4 >= members.Count * 3 ? top.Key : VariousArtistsName;
 
                 foreach (var t in members)
                 {
                     var current = t.Album.AlbumArtists ?? new List<DbLink>();
-                    if (current.Count == 1 && current[0].Name == owner) continue;
-                    // A fresh copy, so an album already stored and shared with other tracks isn't changed under them.
-                    var old = t.Album;
-                    var copy = NewAlbum(old.Name, new List<string>() { owner }, (old.ContributingArtists ?? new()).Select(a => a.Name).ToList());
-                    copy.TotalDiscs = old.TotalDiscs;
-                    copy.TotalTracks = old.TotalTracks;
-                    copy.Publisher = old.Publisher;
-                    copy.ReleaseStatus = old.ReleaseStatus;
-                    copy.ReleaseType = old.ReleaseType == "single" ? "" : old.ReleaseType; // "single" was the lone-track guess
-                    copy.ReleaseDate = old.ReleaseDate;
-                    copy.AlbumGenres = old.AlbumGenres;
-                    t.Album = copy;
+                    if (current.Count == 1 && string.Equals(current[0].Name, owner, StringComparison.OrdinalIgnoreCase)) continue;
+                    t.Album = CopyAlbum(t.Album, new List<string>() { owner });
                     changed.Add(t.Path);
                 }
             }
             return changed;
         }
 
-        /// <summary>The key albums are matched by: name plus album artists, as "Name + Artist1,Artist2".</summary>
-        private static string AlbumKey(Album a) => $"{a.Name} + {String.Join(",", (a.AlbumArtists ?? new List<DbLink>()).Select(x => x.Name))}";
+        /// <summary>
+        /// A fresh copy of an album with new album artists, so an album already stored and shared with other tracks isn't
+        /// changed under them. A "single" type is dropped: it was the lone-track guess.
+        /// </summary>
+        private static Album CopyAlbum(Album old, List<string> albumArtists)
+        {
+            var copy = NewAlbum(old.Name, albumArtists, (old.ContributingArtists ?? new()).Select(a => a.Name).ToList());
+            copy.TotalDiscs = old.TotalDiscs;
+            copy.TotalTracks = old.TotalTracks;
+            copy.Publisher = old.Publisher;
+            copy.ReleaseStatus = old.ReleaseStatus;
+            copy.ReleaseType = old.ReleaseType == "single" ? "" : old.ReleaseType;
+            copy.ReleaseDate = old.ReleaseDate;
+            copy.AlbumGenres = old.AlbumGenres;
+            return copy;
+        }
+
+        /// <summary>
+        /// A file with no album or artist tag, in a folder where every other track is on one album, joins that album instead
+        /// of becoming an "Unknown Artist" single named after the file. An "Artist - Title" file name gives the artist and
+        /// title when that artist is already in the folder. Returns the paths whose album changed.
+        /// </summary>
+        private static List<string> AdoptFolderAlbums(IEnumerable<string> paths)
+        {
+            var changed = new List<string>();
+            if (taglessFiles.IsEmpty) return changed;
+            var dirs = paths.Select(p => Path.GetDirectoryName(p)).ToHashSet();
+            var lone = taglessFiles.Keys.Where(p => dirs.Contains(Path.GetDirectoryName(p))).ToList();
+            if (lone.Count == 0) return changed;
+
+            var loneDirs = lone.Select(p => Path.GetDirectoryName(p)).ToHashSet();
+            var siblings = tracks.Values.Where(t => t.Album != null && !taglessFiles.ContainsKey(t.Path) && loneDirs.Contains(Path.GetDirectoryName(t.Path)))
+                                        .GroupBy(t => Path.GetDirectoryName(t.Path)).ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var p in lone)
+            {
+                if (!tracks.TryGetValue(p, out var t) || !siblings.TryGetValue(Path.GetDirectoryName(p), out var others)) continue;
+                var onAlbums = others.GroupBy(o => AlbumKey(o.Album)).ToList();
+                if (onAlbums.Count != 1 || AlbumKey(t.Album) == onAlbums[0].Key) continue;
+                var target = onAlbums[0].First().Album;
+
+                var albumArtists = (target.AlbumArtists ?? new()).Select(a => a.Name).ToList();
+                var known = others.SelectMany(o => o.TrackArtists.Select(a => a.Name)).Concat(albumArtists).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                int dash = t.Name.IndexOf(" - ", StringComparison.Ordinal);
+                var fromName = dash > 0 ? SplitArtists(t.Name[..dash]) : new List<string>();
+                if (fromName.Count > 0 && known.Contains(fromName[0]))
+                {
+                    t.TrackArtists = fromName.Select(n => new Artist(n)).ToList();
+                    t.Name = t.Name[(dash + 3)..].Trim();
+                }
+                else t.TrackArtists = albumArtists.Select(n => new Artist(n)).ToList();
+                t.Album = CopyAlbum(target, albumArtists);
+                changed.Add(p);
+            }
+            return changed;
+        }
+
+        /// <summary>The key albums are matched by: name plus album artists, as "name + artist1,artist2", ignoring case.</summary>
+        private static string AlbumKey(Album a) => $"{a.Name} + {String.Join(",", (a.AlbumArtists ?? new List<DbLink>()).Select(x => x.Name))}".ToLowerInvariant();
 
         private static Artist GetOrAddArtist(string name, Dictionary<string, Artist> touched)
         {
@@ -687,7 +757,7 @@ namespace Melon.LocalClasses
             });
             artist.Genres ??= new List<string>();
             artist.ConnectedArtists ??= new List<DbLink>();
-            touched[name] = artist;
+            touched[artist.Name] = artist;
             return artist;
         }
 
@@ -697,14 +767,15 @@ namespace Melon.LocalClasses
         /// </summary>
         private static void CommitTracks(IEnumerable<string> paths)
         {
-            paths = paths.Concat(SettleUntaggedAlbums(paths)).Distinct().ToList();
+            paths = paths.ToList();
+            paths = paths.Concat(SettleUntaggedAlbums(paths)).Concat(AdoptFolderAlbums(paths)).Distinct().ToList();
             var keys = new HashSet<string>();
             foreach (var p in paths)
                 if (tracks.TryGetValue(p, out var t)) keys.Add(AlbumKey(t.Album));
             if (keys.Count == 0) return;
 
             var groups = tracks.Values.Where(t => keys.Contains(AlbumKey(t.Album))).GroupBy(t => AlbumKey(t.Album)).ToList();
-            var touchedArtists = new Dictionary<string, Artist>();
+            var touchedArtists = new Dictionary<string, Artist>(StringComparer.OrdinalIgnoreCase);
             var dbAlbums = new List<Album>();
             var dbTracks = new List<Track>();
 
@@ -714,10 +785,11 @@ namespace Melon.LocalClasses
                 var sTracks = group.OrderBy(x => x.Disc).ThenBy(x => x.Position).ThenBy(x => x.Name).ToList();
                 var proto = sTracks[0].Album;
 
-                var albumArtistNames = proto.AlbumArtists.Select(a => a.Name).Distinct().ToList();
+                // Spelled as the artist was first stored, whatever case this file used.
+                var albumArtistNames = proto.AlbumArtists.Select(a => GetOrAddArtist(a.Name, touchedArtists).Name).Distinct().ToList();
                 var aArtists = albumArtistNames.Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
                 var cArtists = sTracks.SelectMany(t => t.TrackArtists.Select(a => a.Name)).Concat(sTracks.SelectMany(t => t.Album.ContributingArtists.Select(a => a.Name)))
-                                      .Distinct().Where(n => !albumArtistNames.Contains(n))
+                                      .Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !albumArtistNames.Contains(n, StringComparer.OrdinalIgnoreCase))
                                       .Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
 
                 // Same key, or (for albums stored before) the same name sharing an album artist.
@@ -725,7 +797,7 @@ namespace Melon.LocalClasses
                 {
                     lock (sameName)
                     {
-                        found = sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Any(y => albumArtistNames.Contains(y.Name)));
+                        found = sameName.FirstOrDefault(x => x.AlbumArtists != null && x.AlbumArtists.Any(y => albumArtistNames.Contains(y.Name, StringComparer.OrdinalIgnoreCase)));
                         // Older scans filed albums with no album artist tag under "Unknown Artist"; they now go under the
                         // track artist. Take the old album over (its id, plays and ratings) instead of starting a new one.
                         var unknown = StateManager.StringsManager.GetString("UnknownArtistStatus");
@@ -790,7 +862,7 @@ namespace Melon.LocalClasses
                 foreach (var link in everyone)
                 {
                     var artist = touchedArtists[link.Name];
-                    var genres = sTracks.Where(t => t.TrackArtists.Any(a => a.Name == link.Name) || albumArtistNames.Contains(link.Name))
+                    var genres = sTracks.Where(t => t.TrackArtists.Any(a => string.Equals(a.Name, link.Name, StringComparison.OrdinalIgnoreCase)) || albumArtistNames.Contains(link.Name))
                                         .SelectMany(t => t.TrackGenres ?? new List<string>());
                     artist.Genres = artist.Genres.Concat(genres).Distinct().ToList();
                     artist.ConnectedArtists = artist.ConnectedArtists.Concat(everyone.Where(o => o.Name != link.Name)).DistinctBy(x => x._id).ToList();
@@ -802,7 +874,7 @@ namespace Melon.LocalClasses
                     if (LyricFiles.TryGetValue(LyricsKey(track.Path), out var lrc)) track.LyricsPath = lrc;
                     Track t = new Track(track);
                     t.Album = new DbLink(album);
-                    t.TrackArtists = track.TrackArtists.Select(a => a.Name).Distinct().Select(n => new DbLink(GetOrAddArtist(n, touchedArtists))).ToList();
+                    t.TrackArtists = track.TrackArtists.Select(a => new DbLink(GetOrAddArtist(a.Name, touchedArtists))).DistinctBy(a => a._id).ToList();
                     dbTracks.Add(t);
                 }
             }
@@ -947,14 +1019,95 @@ namespace Melon.LocalClasses
             var ext = Path.GetExtension(path);
             return string.IsNullOrEmpty(ext) ? path : path[..^ext.Length];
         }
+        /// <summary>
+        /// Artist names from a tag. Separate tag values (several ARTIST fields, or an ARTISTS list) are always separate
+        /// artists; each value is then split on the artist split indicators.
+        /// Empty pieces are skipped: "A // B" splits on "/" into A, "", B, and the empty one is not an artist.
+        /// Separators inside brackets don't split: "Ninja Sex Party (Brian Wecht, Dan Avidan)" is one credit, but
+        /// "(feat. X)" / "(ft. X)" still credits X.
+        /// </summary>
         private static List<string> SplitArtists(string artistsStr)
         {
-            // TODO: Allow changing the list of delimiters
-            // Empty pieces are skipped: "A // B" splits on "/" into A, "", B, and the empty one is not an artist.
-            var artists = (artistsStr ?? "").Split(StateManager.MelonSettings.ArtistSplitIndicators.ToArray(), StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                                           .Distinct().ToList();
+            var artists = (artistsStr ?? "").Split(ATL.Settings.DisplayValueSeparator)
+                                           .Select(v => FeatInBrackets.Replace(v, " feat. $1"))
+                                           .SelectMany(SplitProtectingCommaNames)
+                                           .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (artists.Count == 0) artists.Add(StateManager.StringsManager.GetString("UnknownArtistStatus"));
             return artists;
+        }
+
+        /// <summary>
+        /// The values of the first multi-artist field found (ARTISTS and the like), or null when the file has none. Any
+        /// value with a comma in it is remembered so the same name in a plain ARTIST tag isn't split.
+        /// </summary>
+        private static List<string> MultiArtistTag(ATL.Track file, params string[] keys)
+        {
+            foreach (var kv in file.AdditionalFields)
+            {
+                if (!keys.Contains(kv.Key, StringComparer.OrdinalIgnoreCase)) continue;
+                var values = (kv.Value ?? "").Split(ATL.Settings.DisplayValueSeparator)
+                                             .Select(v => v.Trim()).Where(v => v.Length > 0)
+                                             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (values.Count == 0) continue;
+                foreach (var v in values.Where(v => v.Contains(','))) commaNames.TryAdd(v, 0);
+                return values;
+            }
+            return null;
+        }
+
+        /// <summary>Splits on the artist separators, but a known name with a comma in it stays whole.</summary>
+        private static List<string> SplitProtectingCommaNames(string text)
+        {
+            var kept = new List<string>();
+            if (text.Contains(','))
+            {
+                foreach (var name in commaNames.Keys.OrderByDescending(n => n.Length))
+                {
+                    int at, from = 0;
+                    while ((at = text.IndexOf(name, from, StringComparison.OrdinalIgnoreCase)) >= 0)
+                    {
+                        int end = at + name.Length;
+                        // Whole words only: "Now, Now" isn't inside "Snow, Nowhere".
+                        if ((at > 0 && char.IsLetterOrDigit(text[at - 1])) || (end < text.Length && char.IsLetterOrDigit(text[end])))
+                        {
+                            from = at + 1;
+                            continue;
+                        }
+                        kept.Add(text[at..end]);
+                        string token = $"\u0001{kept.Count - 1}\u0001";
+                        text = text[..at] + token + text[end..];
+                        from = at + token.Length;
+                    }
+                }
+            }
+            var parts = SplitOutsideBrackets(text, StateManager.MelonSettings.ArtistSplitIndicators);
+            if (kept.Count == 0) return parts;
+            return parts.Select(p => System.Text.RegularExpressions.Regex.Replace(p, "\u0001(\\d+)\u0001", m => kept[int.Parse(m.Groups[1].Value)])).ToList();
+        }
+        private static readonly System.Text.RegularExpressions.Regex FeatInBrackets =
+            new(@"[\(\[]\s*(?:feat\.|ft\.|featuring)\s*([^\)\]]+)[\)\]]",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        private static List<string> SplitOutsideBrackets(string text, List<string> separators)
+        {
+            var parts = new List<string>();
+            int depth = 0, start = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c is '(' or '[' or '{') { depth++; continue; }
+                if (c is ')' or ']' or '}') { if (depth > 0) depth--; continue; }
+                if (depth > 0) continue;
+                // Case doesn't matter ("Feat.", "FT."), and a word separator only counts at the start of a word.
+                var sep = separators.FirstOrDefault(x => !string.IsNullOrEmpty(x)
+                                                         && string.Compare(text, i, x, 0, x.Length, StringComparison.OrdinalIgnoreCase) == 0
+                                                         && (!char.IsLetter(x[0]) || i == 0 || !char.IsLetter(text[i - 1])));
+                if (sep == null) continue;
+                parts.Add(text[start..i]);
+                start = i + sep.Length;
+                i = start - 1;
+            }
+            parts.Add(text[start..]);
+            return parts.Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
         }
         private static List<string> SplitGenres(string genresStr)
         {

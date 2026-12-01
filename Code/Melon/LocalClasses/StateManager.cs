@@ -74,7 +74,9 @@ namespace Melon.LocalClasses
             var defaults = new Settings
             {
                 MongoDbConnectionString = "mongodb://localhost:27017",
-                LibraryPaths = [], ArtistSplitIndicators = [",", ";", "/", "feat.", "ft.", "&"],
+                // No "&" or "/": they're more often part of a name (Chase & Status, AC/DC) than a separator. Files with a
+                // multi-artist tag (ARTISTS, or several ARTIST values) don't need splitting at all.
+                LibraryPaths = [], ArtistSplitIndicators = [",", ";", "feat.", "ft."],
                 GenreSplitIndicators = [",", ";", "/", @"\\", "//"],
                 Text = Color.FromArgb(204,204,204), ShadedText = Color.FromArgb(100,100,100),
                 BackgroundText = Color.FromArgb(66,66,66), Highlight = Color.FromArgb(97,214,214),
@@ -95,6 +97,9 @@ namespace Melon.LocalClasses
             }
             MelonSettings.LibraryPaths ??= [];
             MelonSettings.ArtistSplitIndicators ??= defaults.ArtistSplitIndicators;
+            // Settings still on the old default list move to the new one; a list someone changed is left alone.
+            bool upgradedSplit = loaded != null && MelonSettings.ArtistSplitIndicators.SequenceEqual(OldArtistSplitIndicators);
+            if (upgradedSplit) MelonSettings.ArtistSplitIndicators = defaults.ArtistSplitIndicators;
             MelonSettings.GenreSplitIndicators ??= defaults.GenreSplitIndicators;
             if (string.IsNullOrEmpty(MelonSettings.DefaultLanguage)) MelonSettings.DefaultLanguage = defaults.DefaultLanguage;
             if (string.IsNullOrEmpty(MelonSettings.ListeningURL)) MelonSettings.ListeningURL = defaults.ListeningURL;
@@ -112,7 +117,11 @@ namespace Melon.LocalClasses
                 File.WriteAllText(Path.Combine(melonPath, "Configs", "setup.pending"), "");
                 Storage.SaveConfigFile("MelonSettings", MelonSettings, null);
             }
+            else if (upgradedSplit) Storage.SaveConfigFile("MelonSettings", MelonSettings, null);
         }
+
+        /// <summary>The artist split list before "&" and "/" were dropped from the defaults.</summary>
+        private static readonly string[] OldArtistSplitIndicators = [",", ";", "/", "feat.", "ft.", "&"];
 
         internal static void SetLanguage(string language)
         {
