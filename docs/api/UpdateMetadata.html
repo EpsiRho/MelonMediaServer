@@ -19,7 +19,19 @@
     <div id="sidebar-placeholder"></div>
     <div class="content">
       <h1 id="metadata-updates-apis-documentation">Metadata Updates APIs Documentation</h1>
-      <p>The <code>UpdateController</code> lets admins edit the stored metadata of tracks, albums, and artists. Send the whole object back with your changes.</p>
+      <p>
+        The <code>UpdateController</code> lets admins fix tags that came in wrong: rename tracks, albums and artists,
+        move tracks between albums, and merge duplicates. Every change is also written into the audio files' tags, so
+        the next scan reads the same thing back instead of undoing it. How that works is in
+        <a href="/Architecture/LibraryEditing.html">Library Editing</a>.
+      </p>
+      <p>A few things that are true for every endpoint here:</p>
+      <ul>
+        <li>They all need the <code>Admin</code> role.</li>
+        <li>Only the fields you send change. Leave out anything you don't want touched.</li>
+        <li>The database changes right away, so clients see the edit at once. The files are written in the background.</li>
+        <li>While a library scan is running, edits are refused with <code>409</code>. Try again when it's done.</li>
+      </ul>
       <h2 id="controller-route">Controller Route: <code>/api/update</code></h2>
       <p>All routes within the <code>UpdateController</code> are prefixed by <code>/api/update</code>.</p>
       <hr />
@@ -37,26 +49,89 @@
           <tr>
             <td><code>/api/update/track</code></td>
             <td>PUT</td>
-            <td>Updates a track's metadata.</td>
+            <td>Edits a track.</td>
+            <td>Admin</td>
+          </tr>
+          <tr>
+            <td><code>/api/update/tracks</code></td>
+            <td>PUT</td>
+            <td>Applies one edit to several tracks.</td>
             <td>Admin</td>
           </tr>
           <tr>
             <td><code>/api/update/album</code></td>
             <td>PUT</td>
-            <td>Updates an album's metadata.</td>
+            <td>Edits an album.</td>
             <td>Admin</td>
           </tr>
           <tr>
             <td><code>/api/update/artist</code></td>
             <td>PUT</td>
-            <td>Updates an artist's metadata.</td>
+            <td>Edits an artist.</td>
+            <td>Admin</td>
+          </tr>
+          <tr>
+            <td><code>/api/update/artist/merge</code></td>
+            <td>POST</td>
+            <td>Merges artists into one.</td>
+            <td>Admin</td>
+          </tr>
+          <tr>
+            <td><code>/api/update/album/merge</code></td>
+            <td>POST</td>
+            <td>Merges albums into one.</td>
+            <td>Admin</td>
+          </tr>
+          <tr>
+            <td><code>/api/update/jobs</code></td>
+            <td>GET</td>
+            <td>Shows how the file writes for recent edits are going.</td>
+            <td>Admin</td>
+          </tr>
+          <tr>
+            <td><code>/api/update/jobs/retry</code></td>
+            <td>POST</td>
+            <td>Tries the files that couldn't be written again.</td>
             <td>Admin</td>
           </tr>
         </tbody>
       </table>
       <hr />
+      <h3 id="edit-result">What an Edit Returns</h3>
+      <p>Every edit and merge returns an <code>EditResult</code>:</p>
+      <pre><code class="lang-json">{
+  "EditId": "6650c0ffee...",   // use this to find the edit in /api/update/jobs
+  "Files": 12,                 // how many files will get new tags
+  "Id": "66bc99b8ab...",       // the document the edit ended on (a merge target, or the album a track moved to)
+  "Message": "Album updated."
+}</code></pre>
+      <p>Errors come back as a plain text message with the status code:</p>
+      <ul>
+        <li><strong>400 Bad Request</strong>: Something needed is missing, like a name, or there's nothing to merge.</li>
+        <li><strong>404 Not Found</strong>: The track, album or artist (or one it points to) wasn't found.</li>
+        <li><strong>409 Conflict</strong>: A library scan is running.</li>
+      </ul>
+      <hr />
       <h3 id="update-track">Update Track</h3>
-      <p>Replaces a track's editable metadata with the body you send.</p>
+      <p>Edits one track. The body is a <code>TrackEdit</code>, and every field in it is optional:</p>
+      <ul>
+        <li><code>Name</code>, <code>Position</code>, <code>Disc</code>, <code>Year</code>, <code>ReleaseDate</code>,
+          <code>ISRC</code>, <code>MusicBrainzID</code>, <code>TrackGenres</code>, <code>Chapters</code>: set as sent.</li>
+        <li>
+          <code>TrackArtists</code>: a list of <code>{ "_id": "..." }</code> or <code>{ "Name": "..." }</code>. A name
+          uses the artist that already has it (ignoring case), or makes a new one.
+        </li>
+        <li>
+          <code>Album</code>: <code>{ "_id": "..." }</code> moves the track to that album.
+          <code>{ "Name": "..." }</code> moves it to the album with that name and the track's album artists, and makes
+          one if there isn't one. Albums left empty are removed.
+        </li>
+        <li><code>Ratings</code>: only changes your own rating.</li>
+      </ul>
+      <p>
+        The old way, sending a whole <a href="/models/Track.html">ResponseTrack</a> back, still works. It's read the
+        same way, so anything you didn't change stays as it was.
+      </p>
       <p><strong>Details</strong>:</p>
       <ul>
         <li><strong>Endpoint</strong>: <code>/api/update/track</code></li>
@@ -66,22 +141,55 @@
       <p><strong>Parameters</strong>:</p>
       <ul>
         <li><strong>id</strong> (string, required): The ID of the track.</li>
-        <li><strong>body</strong> (<a href="/models/Track.html">ResponseTrack</a>, required): The track with your changes.</li>
-      </ul>
-      <p><strong>Responses</strong>:</p>
-      <ul>
-        <li><strong>200 OK</strong>: If the track was updated.</li>
-        <li><strong>400 Bad Request</strong>: If the id or body is missing.</li>
-        <li><strong>404 Not Found</strong>: If the track is not found.</li>
+        <li><strong>body</strong> (<code>TrackEdit</code>, required): The fields to change.</li>
       </ul>
       <p><strong>Example Request</strong>:</p>
-      <pre><code class="lang-bash">curl -X PUT &quot;https://your-api-url.com/api/update/track?id=66bc99b8ab7ba419497e21af&quot; \
-     -H &quot;Authorization: Bearer &lt;JWT-token&gt;&quot; \
-     -H &quot;Content-Type: application/json&quot; \
-     -d @track.json</code></pre>
+      <pre><code class="lang-bash">curl -X PUT "https://your-api-url.com/api/update/track?id=66bc99b8ab7ba419497e21af" \
+     -H "Authorization: Bearer &lt;JWT-token&gt;" \
+     -H "Content-Type: application/json" \
+     -d '{ "Name": "Levels (Radio Edit)", "TrackArtists": [{ "Name": "Avicii" }], "Album": { "Name": "Levels" } }'</code></pre>
+      <hr />
+      <h3 id="update-tracks">Update Several Tracks</h3>
+      <p>
+        Applies one edit to several tracks at once, like setting the artists or genres on a whole album, or moving a
+        handful of tracks to another album. It takes the same <code>TrackEdit</code> as above, except
+        <code>Name</code>, since several tracks can't share one name by accident.
+      </p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li><strong>Endpoint</strong>: <code>/api/update/tracks</code></li>
+        <li><strong>Method</strong>: <code>PUT</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li><strong>body</strong> (required): <code>{ "Ids": [...], "Edit": TrackEdit }</code>.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash">curl -X PUT "https://your-api-url.com/api/update/tracks" \
+     -H "Authorization: Bearer &lt;JWT-token&gt;" \
+     -H "Content-Type: application/json" \
+     -d '{ "Ids": ["66bc99b8ab7ba419497e21af", "66bc99b8ab7ba419497e21b0"], "Edit": { "TrackGenres": ["House"] } }'</code></pre>
       <hr />
       <h3 id="update-album">Update Album</h3>
-      <p>Replaces an album's editable metadata with the body you send.</p>
+      <p>
+        Edits an album. The body is an <code>AlbumEdit</code>: <code>Name</code>, <code>Bio</code>,
+        <code>Publisher</code>, <code>ReleaseStatus</code>, <code>ReleaseType</code>, <code>ReleaseDate</code>,
+        <code>AlbumArtists</code>, <code>AlbumGenres</code> and <code>Ratings</code>, all optional.
+        <code>AlbumArtists</code> takes ids or names, the same as a track's artists.
+      </p>
+      <ul>
+        <li>
+          <code>ReleaseDate</code> and <code>AlbumGenres</code> are set on every track of the album, since a scan builds
+          an album's date and genres from its tracks.
+        </li>
+        <li>
+          Renaming an album to the name and artists of another album puts them together, the same way a scan would. If
+          their disc and track numbers clash (two copies of one release), they're linked as
+          <a href="/Architecture/MelonScanner.html#copies-of-a-release">variants</a> instead.
+        </li>
+        <li>Things only the scanner works out (track counts, variants, artwork) can't be set here.</li>
+      </ul>
       <p><strong>Details</strong>:</p>
       <ul>
         <li><strong>Endpoint</strong>: <code>/api/update/album</code></li>
@@ -91,22 +199,23 @@
       <p><strong>Parameters</strong>:</p>
       <ul>
         <li><strong>id</strong> (string, required): The ID of the album.</li>
-        <li><strong>body</strong> (<a href="/models/Album.html">ResponseAlbum</a>, required): The album with your changes.</li>
-      </ul>
-      <p><strong>Responses</strong>:</p>
-      <ul>
-        <li><strong>200 OK</strong>: If the album was updated.</li>
-        <li><strong>400 Bad Request</strong>: If the id or body is missing.</li>
-        <li><strong>404 Not Found</strong>: If the album is not found.</li>
+        <li><strong>body</strong> (<code>AlbumEdit</code>, required): The fields to change.</li>
       </ul>
       <p><strong>Example Request</strong>:</p>
-      <pre><code class="lang-bash">curl -X PUT &quot;https://your-api-url.com/api/update/album?id=66bc99b8ab7ba419497e21af&quot; \
-     -H &quot;Authorization: Bearer &lt;JWT-token&gt;&quot; \
-     -H &quot;Content-Type: application/json&quot; \
-     -d @album.json</code></pre>
+      <pre><code class="lang-bash">curl -X PUT "https://your-api-url.com/api/update/album?id=66bc99b8ab7ba419497e21af" \
+     -H "Authorization: Bearer &lt;JWT-token&gt;" \
+     -H "Content-Type: application/json" \
+     -d '{ "Name": "Baked", "AlbumArtists": [{ "Name": "Hotel Pools" }] }'</code></pre>
       <hr />
       <h3 id="update-artist">Update Artist</h3>
-      <p>Replaces an artist's editable metadata with the body you send.</p>
+      <p>
+        Edits an artist. The body is an <code>ArtistEdit</code>: <code>Name</code>, <code>Bio</code>,
+        <code>Genres</code> and <code>Ratings</code>, all optional.
+      </p>
+      <p>
+        Renaming an artist to a name another artist already has merges this one into it (see
+        <a href="#merge">Merge</a>). Only changing the case, like "JR JR" to "Jr Jr", is a plain rename.
+      </p>
       <p><strong>Details</strong>:</p>
       <ul>
         <li><strong>Endpoint</strong>: <code>/api/update/artist</code></li>
@@ -116,19 +225,81 @@
       <p><strong>Parameters</strong>:</p>
       <ul>
         <li><strong>id</strong> (string, required): The ID of the artist.</li>
-        <li><strong>body</strong> (<a href="/models/Artist.html">Artist</a>, required): The artist with your changes.</li>
-      </ul>
-      <p><strong>Responses</strong>:</p>
-      <ul>
-        <li><strong>200 OK</strong>: If the artist was updated.</li>
-        <li><strong>400 Bad Request</strong>: If the id or body is missing.</li>
-        <li><strong>404 Not Found</strong>: If the artist is not found.</li>
+        <li><strong>body</strong> (<code>ArtistEdit</code>, required): The fields to change.</li>
       </ul>
       <p><strong>Example Request</strong>:</p>
-      <pre><code class="lang-bash">curl -X PUT &quot;https://your-api-url.com/api/update/artist?id=66bc99b8ab7ba419497e21af&quot; \
-     -H &quot;Authorization: Bearer &lt;JWT-token&gt;&quot; \
-     -H &quot;Content-Type: application/json&quot; \
-     -d @artist.json</code></pre>
+      <pre><code class="lang-bash">curl -X PUT "https://your-api-url.com/api/update/artist?id=66bc99b8ab7ba419497e21af" \
+     -H "Authorization: Bearer &lt;JWT-token&gt;" \
+     -H "Content-Type: application/json" \
+     -d '{ "Name": "Tyler, The Creator" }'</code></pre>
+      <hr />
+      <h3 id="merge">Merge Artists or Albums</h3>
+      <p>
+        Folds one or more duplicates into a target, then removes the duplicates. Use it when the same artist or album
+        came in twice under different spellings.
+      </p>
+      <ul>
+        <li>For artists, every credit moves to the target. For albums, every track does.</li>
+        <li>Plays and skips add up per user.</li>
+        <li>The target's ratings stay. A duplicate's rating only fills in for users who hadn't rated the target.</li>
+        <li>Artwork and bios carry over where the target has none. An artist's genres are added to the target's.</li>
+        <li>Play history moves to the target.</li>
+      </ul>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li><strong>Endpoints</strong>: <code>/api/update/artist/merge</code>, <code>/api/update/album/merge</code></li>
+        <li><strong>Method</strong>: <code>POST</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li><strong>body</strong> (required): <code>{ "TargetId": "...", "SourceIds": [...] }</code>.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash">curl -X POST "https://your-api-url.com/api/update/artist/merge" \
+     -H "Authorization: Bearer &lt;JWT-token&gt;" \
+     -H "Content-Type: application/json" \
+     -d '{ "TargetId": "66bc99b8ab7ba419497e21af", "SourceIds": ["66bc99b8ab7ba419497e21b0"] }'</code></pre>
+      <hr />
+      <h3 id="jobs">File Writes</h3>
+      <p>
+        Returns the latest edits, newest first, with how their file writes are going. Each one has
+        <code>_id</code> (the <code>EditId</code>), <code>Description</code>, <code>CreatedUtc</code>,
+        <code>Files</code>, and how many are <code>Pending</code>, <code>Written</code> and <code>Failed</code>.
+      </p>
+      <p>
+        <code>Failures</code> lists the files that couldn't be written, with the error (read-only, in use by another
+        program, a format that can't be tagged). A file is tried 3 times before it counts as failed. The database
+        keeps the edit either way.
+      </p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li><strong>Endpoint</strong>: <code>/api/update/jobs</code></li>
+        <li><strong>Method</strong>: <code>GET</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li><strong>count</strong> (int, optional): How many edits to return, 1 to 200 (default is 25).</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash">curl -X GET "https://your-api-url.com/api/update/jobs?count=10" \
+     -H "Authorization: Bearer &lt;JWT-token&gt;"</code></pre>
+      <hr />
+      <h3 id="jobs-retry">Retry Failed Writes</h3>
+      <p>
+        Puts every failed file back in line to be written. Fix whatever stopped it first (close the program holding
+        the file, make it writable). Returns how many files were queued again.
+      </p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li><strong>Endpoint</strong>: <code>/api/update/jobs/retry</code></li>
+        <li><strong>Method</strong>: <code>POST</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin)</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash">curl -X POST "https://your-api-url.com/api/update/jobs/retry" \
+     -H "Authorization: Bearer &lt;JWT-token&gt;"</code></pre>
     </div>
     </div>
     <script src="/sidebar.js"></script>

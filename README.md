@@ -69,6 +69,8 @@ We provide guides on how different parts of melon work and how to use them:
 There are a couple docs about how melon handles certain things behind the scenes or contain more info on how to use APIs:
 - [Artwork](https://melon.docs.epsirho.com/Architecture/Artwork.html)
 	- Information about how melon handles and stores images for track/album/artist/etc.
+- [Library Editing](https://melon.docs.epsirho.com/Architecture/LibraryEditing.html)
+	- How edits get written back to your files so a scan doesn't undo them, and how deleting (and recovering) works.
 - [MelonInstaller](https://melon.docs.epsirho.com/Architecture/MelonInstaller.html)
 	- Documentation of the exe/dll MelonInstaller, which is used for installs, updates, and building releases of Melon.
 - [Melon Scanner](https://melon.docs.epsirho.com/Architecture/MelonScanner.html)

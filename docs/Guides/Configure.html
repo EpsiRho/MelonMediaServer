@@ -29,7 +29,9 @@
         <li>
           <strong>Metadata:</strong> the split indicators. Tags often cram several
           artists or genres into one field, like <code>artist 1, artist 2; artist 3 // artist 4</code>.
-          These are the separators Melon splits them on.
+          These are the separators Melon splits them on. <code>&amp;</code> and
+          <code>/</code> aren't in the default list, since names like Chase &amp; Status
+          use them. See <a href="/Architecture/MelonScanner.html#artists">Artists</a> for how they're handled.
         </li>
         <li><strong>Artwork:</strong> where Melon gets artist pictures and banners from, in what order, and their API keys. See <a href="/Architecture/Artwork.html">Artwork</a>.</li>
         <li><strong>Visuals:</strong> the default format for the visualizer data clients can ask for, limits on what they can ask for, and the cache.</li>
@@ -41,6 +43,7 @@
         <li><strong>Backups:</strong> back up the database to <code>Exports/DbBackups</code> in Melon's data folder, or load one back. Backups are quick even with a big library.</li>
         <li><strong>Transfer:</strong> import playlists and collections (m3u, pls, or xml), or export one.</li>
         <li><strong>Queue cleanup:</strong> queues are deleted after this many hours (48 by default) unless they're favorited. Set it to -1 to keep them forever.</li>
+        <li><strong>Deletion wait:</strong> how long deleted tracks wait before their files are deleted (30 minutes by default). Until then they can be recovered. See <a href="/api/ManageAlbumsArtists.html#deleting">Deleting</a>.</li>
         <li>
           <strong>Reset database:</strong> wipes everything except user accounts.
           Plays, ratings, playlists and so on are all gone after this, so make a

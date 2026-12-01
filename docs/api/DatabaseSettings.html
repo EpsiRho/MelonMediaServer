@@ -88,6 +88,18 @@
                     <td>Set the queue cleanup frequency.</td>
                     <td>Admin</td>
                 </tr>
+                <tr>
+                    <td><code>/api/settings/db/deletion-grace-minutes</code></td>
+                    <td>GET</td>
+                    <td>Get how long deleted tracks wait before their files are deleted.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/settings/db/deletion-grace-minutes</code></td>
+                    <td>POST</td>
+                    <td>Set how long deleted tracks wait before their files are deleted.</td>
+                    <td>Admin</td>
+                </tr>
             </tbody>
         </table>
         <hr>
@@ -151,7 +163,10 @@
         </code></pre>
         <hr>
         <h3 id="reset-database">Reset Database</h3>
-        <p>This endpoint resets the entire database.</p>
+        <p>This endpoint resets the entire database. User accounts are kept, but everything in the library goes,
+            including plays, ratings, playlists and collections. Tracks waiting to be deleted are called off (no file is
+            deleted), and tag writes that haven't happened yet are dropped. See
+            <a href="/Architecture/MelonScanner.html#resetting-the-database">Resetting the Database</a>.</p>
         <p><strong>Details:</strong></p>
         <ul>
             <li><strong>Endpoint</strong>: <code>/api/settings/db/reset</code></li>
@@ -253,6 +268,48 @@
              -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
         </span>     -<span class="ruby">d <span class="hljs-string">"frequencyInHours=24"</span></span>
         </code></pre>
+        <hr>
+        <h3 id="get-deletion-wait">Get Deletion Wait</h3>
+        <p>
+            Deleting a track doesn't delete its file right away. The track leaves the library at once, then waits this
+            many minutes before the file is deleted, and until then it can be recovered. This returns the wait.
+            See <a href="/api/ManageAlbumsArtists.html#deleting">Deleting</a>.
+        </p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/settings/db/deletion-grace-minutes</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: The wait in minutes (30 by default).</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/settings/db/deletion-grace-minutes"      -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
+        <hr>
+        <h3 id="set-deletion-wait">Set Deletion Wait</h3>
+        <p>
+            Sets the wait. It applies to tracks deleted from now on; tracks already waiting keep the time they were
+            given. 0 deletes files on the next pass, within 30 seconds.
+        </p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/settings/db/deletion-grace-minutes</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>minutes</strong> (double, required): From 0 to 43200 (30 days).</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: The wait was changed.</li>
+            <li><strong>400 Bad Request</strong>: The value is out of range.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/settings/db/deletion-grace-minutes?minutes=60"      -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
 
     </div>
     </div>

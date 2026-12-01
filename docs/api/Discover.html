@@ -23,6 +23,10 @@
         <h1 id="discovery-endpoints">Discovery Endpoints</h1>
         <p>The <code>DiscoverController</code> provides endpoints for discovering tracks, albums, and artists based on
             specified criteria such as genres or connections between artists.</p>
+        <p>The last four (era, unheard, on-this-day and deep-cuts) are what the Spotlight cards in clients are built
+            from. They work on the signed-in user's own plays, and return <a href="/models/DbLink.html">DbLinks</a>.
+            Their order is random each call, so <code>page</code> is only good for loading a bit more in one go, not
+            for stable pages.</p>
         <h2 id="controller-route-api-discover-">Controller Route: <code>/api/discover</code></h2>
         <p>All routes within the <code>DiscoverController</code> are prefixed by <code>/api/discover/</code>.</p>
         <hr>
@@ -61,6 +65,30 @@
                     <td>Discover time-based tracks within a specified time window.</td>
                     <td>Admin, User</td>
                 </tr>
+                <tr>
+                    <td><code>/api/discover/era</code></td>
+                    <td>GET</td>
+                    <td>Random tracks released between two dates.</td>
+                    <td>Admin, User</td>
+                </tr>
+                <tr>
+                    <td><code>/api/discover/unheard</code></td>
+                    <td>GET</td>
+                    <td>Tracks, albums or artists you've never played.</td>
+                    <td>Admin, User</td>
+                </tr>
+                <tr>
+                    <td><code>/api/discover/on-this-day</code></td>
+                    <td>GET</td>
+                    <td>What you played on this date in earlier years, and albums released on it.</td>
+                    <td>Admin, User</td>
+                </tr>
+                <tr>
+                    <td><code>/api/discover/deep-cuts</code></td>
+                    <td>GET</td>
+                    <td>Barely played tracks from the albums and artists you play most.</td>
+                    <td>Admin, User</td>
+                </tr>
             </tbody>
         </table>
         <hr>
@@ -89,7 +117,7 @@
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
-            <li><strong>200 OK</strong>: Returns a list of discovered <a href="/models/Track.html">Tracks</a>.</li>
+            <li><strong>200 OK</strong>: Returns a list of <a href="/models/DbLink.html">DbLinks</a> to tracks.</li>
             <li><strong>400 Bad Request</strong>: Invalid parameters or request.</li>
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
@@ -164,7 +192,7 @@
         <ul>
             <li><strong>time</strong> (string, required): The specific time (e.g., &quot;10:22:00AM&quot;) around which
                 tracks will be discovered.</li>
-            <li><strong>span</strong> (int, optional): The time span in minutes (default is 5).</li>
+            <li><strong>span</strong> (int, optional): How many days of plays to look at (default is 5). Plays within 30 minutes either side of <code>time</code> count.</li>
             <li><strong>count</strong> (int, optional): The maximum number of tracks to return (default is 100).</li>
             <li><strong>enableTrackLinks</strong> (bool, optional): If true, enables track links.</li>
             <li><strong>includeArtists</strong> (bool, optional): If true, includes tracks by related artists.</li>
@@ -173,13 +201,112 @@
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
-            <li><strong>200 OK</strong>: Returns a list of discovered <a href="/models/Track.html">Tracks</a>.</li>
+            <li><strong>200 OK</strong>: Returns a list of <a href="/models/DbLink.html">DbLinks</a> to tracks.</li>
             <li><strong>400 Bad Request</strong>: Invalid parameters or request.</li>
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
         <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/discover/time?time=2023-09-15T12:00:00&amp;span=10&amp;count=10&amp;includeArtists=true"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;User-JWT&gt;"</span>
         </code></pre>
+        <hr>
+        <h3 id="discover-era">Era</h3>
+        <p>Random tracks with a release date between two dates. Tracks you've played or rated get a small push toward
+            the front. Clients show it as a song grid titled with the era, like "The 90s".</p>
+        <p><strong>Details</strong>:</p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/discover/era</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin or User role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>from</strong> (string, required): The first date, like <code>1990-01-01</code>.</li>
+            <li><strong>to</strong> (string, required): The last date.</li>
+            <li><strong>genres</strong> (<code>List&lt;string&gt;</code>, optional): Only these genres. Repeat the parameter for more than one.</li>
+            <li><strong>artists</strong> (<code>List&lt;string&gt;</code>, optional): Only these artists, by id.</li>
+            <li><strong>count</strong> (int, optional): How many to return (default is 50).</li>
+            <li><strong>page</strong> (int, optional): Skips <code>page * count</code> results (default is 0).</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Returns a list of <a href="/models/DbLink.html">DbLinks</a>.</li>
+            <li><strong>400 Bad Request</strong>: A date couldn't be read. (If <code>from</code> is after <code>to</code>, they're swapped.)</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/discover/era?from=1990-01-01&amp;to=1999-12-31&amp;count=48"      -H "Authorization: Bearer &lt;User-JWT&gt;"</code></pre>
+        <hr>
+        <h3 id="discover-unheard">Unheard</h3>
+        <p>Things in your library you've never played. Random order, with newer additions given a slight head start.
+            This is the Fresh card in clients.</p>
+        <p><strong>Details</strong>:</p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/discover/unheard</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin or User role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>kind</strong> (string, optional): <code>track</code>, <code>album</code> or <code>artist</code> (default is <code>track</code>).</li>
+            <li><strong>count</strong> (int, optional): How many to return (default is 50).</li>
+            <li><strong>page</strong> (int, optional): Skips <code>page * count</code> results (default is 0).</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Returns a list of <a href="/models/DbLink.html">DbLinks</a>.</li>
+            <li><strong>400 Bad Request</strong>: An unknown <code>kind</code>.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/discover/unheard?kind=album&amp;count=48"      -H "Authorization: Bearer &lt;User-JWT&gt;"</code></pre>
+        <hr>
+        <h3 id="discover-on-this-day">On This Day</h3>
+        <p>Returns an object with two lists, not a list:</p>
+        <pre><code class="lang-json">{ "played": [DbLink], "anniversaries": [DbLink] }</code></pre>
+        <ul>
+            <li><code>played</code>: tracks you played on this month and day in earlier years, most played first.</li>
+            <li><code>anniversaries</code>: albums released on this month and day in an earlier year, in random order.
+                Albums with no release date are skipped.</li>
+        </ul>
+        <p>"Today" is in the server's timezone, so the card changes at the server owner's midnight.</p>
+        <p><strong>Details</strong>:</p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/discover/on-this-day</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin or User role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>date</strong> (string, optional): The date to use instead of today.</li>
+            <li><strong>count</strong> (int, optional): How many in each list (default is 50).</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Returns the two lists. Both can be empty.</li>
+            <li><strong>400 Bad Request</strong>: <code>date</code> couldn't be read.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/discover/on-this-day?count=48"      -H "Authorization: Bearer &lt;User-JWT&gt;"</code></pre>
+        <hr>
+        <h3 id="discover-deep-cuts">Deep Cuts</h3>
+        <p>Takes your top 25 albums and top 15 artists by plays, then picks their tracks you've played
+            <code>maxPlays</code> times or fewer. Tracks you've never played come slightly ahead.</p>
+        <p><strong>Details</strong>:</p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/discover/deep-cuts</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin or User role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>count</strong> (int, optional): How many to return (default is 50).</li>
+            <li><strong>page</strong> (int, optional): Skips <code>page * count</code> results (default is 0).</li>
+            <li><strong>maxPlays</strong> (int, optional): Most plays a track can have and still count (default is 1).</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Returns a list of <a href="/models/DbLink.html">DbLinks</a>.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/discover/deep-cuts?count=48"      -H "Authorization: Bearer &lt;User-JWT&gt;"</code></pre>
 
     </div>
     </div>

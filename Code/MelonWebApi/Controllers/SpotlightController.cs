@@ -10,7 +10,7 @@ namespace MelonWebApi.Controllers
 {
     /// <summary>
     /// Extra discover endpoints for the Spotlight cards in clients: Era, Fresh (unheard), On This Day and Deep Cuts.
-    /// Everything here is per user. See docs/spotlight-cards.md.
+    /// Everything here is per user. See docs/api/Discover.html.
     /// </summary>
     [ApiController]
     [Route("api/discover")]

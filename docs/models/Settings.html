@@ -40,12 +40,12 @@
         <tr>
         <td><code>ArtistSplitIndicators</code></td>
         <td><code>List&lt;string&gt;</code></td>
-        <td>Indicators to split multiple artists in metadata.</td>
+        <td>What artist tags are split on. The default is <code>,</code> <code>;</code> <code>feat.</code> <code>ft.</code>. <code>&amp;</code> and <code>/</code> aren't in it, see <a href="/Architecture/MelonScanner.html#artists">Artists</a>.</td>
         </tr>
         <tr>
         <td><code>GenreSplitIndicators</code></td>
         <td><code>List&lt;string&gt;</code></td>
-        <td>Indicators to split multiple genres in metadata.</td>
+        <td>What genre tags are split on. The default is <code>,</code> <code>;</code> <code>/</code> <code>\</code> <code>//</code>.</td>
         </tr>
         <tr>
         <td><code>ListeningURL</code></td>
@@ -101,6 +101,71 @@
         <td><code>QueueCleanupWaitInHours</code></td>
         <td><code>double</code></td>
         <td>Time to wait before cleaning up queues, in hours.</td>
+        </tr>
+        <tr>
+        <td><code>DeletionGraceMinutes</code></td>
+        <td><code>double</code></td>
+        <td>How long deleted tracks wait before their files are deleted, in minutes (30 by default). Until then they can be recovered. See <a href="/api/ManageAlbumsArtists.html#deleting">Deleting</a>.</td>
+        </tr>
+        <tr>
+        <td><code>MaxArtUploadMegabytes</code></td>
+        <td><code>int</code></td>
+        <td>Biggest artwork upload Melon takes, in megabytes (20 by default).</td>
+        </tr>
+        <tr>
+        <td><code>MaxPlaylistImportMegabytes</code></td>
+        <td><code>int</code></td>
+        <td>Biggest playlist or collection import Melon takes, in megabytes (2 by default).</td>
+        </tr>
+        <tr>
+        <td><code>LogFileMegabytes</code></td>
+        <td><code>int</code></td>
+        <td>How big the server log gets before Melon starts a new file, in megabytes (100 by default).</td>
+        </tr>
+        <tr>
+        <td><code>LogFilesKept</code></td>
+        <td><code>int</code></td>
+        <td>How many log files are kept, counting the current one (5 by default).</td>
+        </tr>
+        <tr>
+        <td><code>NetworkMode</code></td>
+        <td><code>string</code></td>
+        <td><code>Automatic</code> or <code>Custom</code>. See <a href="/Guides/RemoteAccess.html">Remote Access</a>.</td>
+        </tr>
+        <tr>
+        <td><code>HttpPort</code></td>
+        <td><code>int</code></td>
+        <td>HTTP port in Automatic mode (14524 by default).</td>
+        </tr>
+        <tr>
+        <td><code>HttpsPort</code></td>
+        <td><code>int</code></td>
+        <td>HTTPS port in Automatic mode (14525 by default).</td>
+        </tr>
+        <tr>
+        <td><code>Broadcast</code></td>
+        <td><code>bool</code></td>
+        <td>Whether Melon announces itself on the local network.</td>
+        </tr>
+        <tr>
+        <td><code>BroadcastName</code></td>
+        <td><code>string</code></td>
+        <td>The name other devices see. Empty means "Melon on {computer}".</td>
+        </tr>
+        <tr>
+        <td><code>RemoteAccess</code></td>
+        <td><code>RemoteAccessSettings</code></td>
+        <td>Remote Access settings. See <a href="/Guides/RemoteAccess.html">Remote Access</a>.</td>
+        </tr>
+        <tr>
+        <td><code>BlockedAddresses</code></td>
+        <td><code>List&lt;BlockedAddress&gt;</code></td>
+        <td>Addresses or ranges Melon refuses before anything else.</td>
+        </tr>
+        <tr>
+        <td><code>PublicAddressHistory</code></td>
+        <td><code>List&lt;string&gt;</code></td>
+        <td>Public addresses seen over time, so Melon can tell when yours changes.</td>
         </tr>
         </tbody>
         </table>

@@ -198,6 +198,14 @@
         All properties are the same as in the Track class, except the internal
         properties <code>Path</code> and <code>LyricsPath</code> are excluded.
       </p>
+      <p>
+        It has one more property, <code>Removed</code> (<code>bool</code>). It's
+        true when the track was deleted, and only shows up where Melon still has
+        to return something for an id it was given, like
+        <a href="/api/Tracks.html">api/tracks</a> or play history. A removed
+        track comes back as just its <code>_id</code>, <code>Name: "Removed song"</code>
+        and <code>Removed: true</code>.
+      </p>
       <hr />
       <h1 id="prototrack-class">ProtoTrack Class</h1>
       <p>
