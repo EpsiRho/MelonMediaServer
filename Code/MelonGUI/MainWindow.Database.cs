@@ -63,6 +63,14 @@ public sealed partial class MainWindow
                 if (!double.IsFinite(hours.Value) || hours.Value < 0 && hours.Value != -1) throw new ArgumentException(T("Enter valid hours."));
                 await Command(nameof(IMelonAdministration.SetQueueCleanupHours), new { hours = hours.Value });
             }))));
+        var grace = new NumberBox { Value = config.DeletionGraceMinutes, Minimum = 0, Maximum = 43200,
+            Header = T("Deletion wait (minutes)"), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        page.Children.Add(Card(Row(Stack(grace, Text(T("Deleted tracks can be recovered until then; then their files are deleted."), "CaptionTextBlockStyle")),
+            ButtonFor("Save", async () =>
+            {
+                if (!double.IsFinite(grace.Value) || grace.Value is < 0 or > 43200) throw new ArgumentException(T("Enter 0 to 43200 minutes."));
+                await Command(nameof(IMelonAdministration.SetDeletionGraceMinutes), new { minutes = grace.Value });
+            }))));
         var reset = ButtonFor("Reset database", async () =>
         {
             if (await Dialog("Reset the database?", Text(T("This deletes library data, playlists, collections, play history, and artwork.")), "Reset database", true))

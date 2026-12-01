@@ -9,7 +9,7 @@
     <title>Melon Scanner Architecture Docs</title>
     <link rel="stylesheet" href="/styles.css" />
     <!-- Include Mermaid.js -->
-    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.css">
@@ -45,42 +45,66 @@
           always a full one, since nothing has been read yet.
         </p>
         <p>
+          When Melon updates and the scanner's rules change, the next scan is a
+          full one even if you asked for a short one, so the new rules reach
+          files that haven't changed. That happens once per scanner version.
+        </p>
+        <p>
           Only one scan runs at a time. Starting another while one is running
           does nothing. MelonGUI, MelonCLI, and the
           <a href="/api/Scan.html">Scan</a> endpoints all show its progress.
         </p>
 
         <h2 id="what-a-scan-does">What a Scan Does</h2>
+        <pre class="mermaid">
+flowchart TD
+    A[Finish edits and write pending tags] --> B[Find files]
+    B --> C[Read tags, every disk at once]
+    C --> D[Build albums and artists, save in batches]
+    D --> E[Settle names and albums now every file is in]
+    E --> F[Remove what's gone]
+    F --> G[Update collections]
+        </pre>
         <ol>
+          <li>
+            <strong>Finishes edits first.</strong> If an
+            <a href="/api/UpdateMetadata.html">edit</a> is running, the scan
+            waits for it. Then it writes every tag change that's still waiting,
+            so it never reads a file that's behind the database. See
+            <a href="/Architecture/LibraryEditing.html">Library Editing</a>.
+          </li>
           <li>
             <strong>Finds files.</strong> It goes through every library folder,
             and every folder inside those, and counts the files so it can show
-            progress.
+            progress. Tracks waiting to be
+            <a href="/api/ManageAlbumsArtists.html#deleting">deleted</a> are
+            left alone.
           </li>
           <li>
             <strong>Reads tags.</strong> For each audio file it reads the title,
-            artists, album, track and disc number, genres, release date, and
-            extra tags like MusicBrainz ids, using
-            <a href="https://github.com/Zeugma440/atldotnet">ATL</a>. It reads 15
-            files at a time.
+            artists, album, track and disc number, genres, release date,
+            chapters, and extra tags like the MusicBrainz id, ISRC, release type
+            and release status, using
+            <a href="https://github.com/Zeugma440/atldotnet">ATL</a>. Each disk
+            is read by its own workers, all disks at once. A hard drive is read
+            front to back with only a few reads at a time, so it isn't jumping
+            all over the platter. An SSD gets many reads at a time.
           </li>
           <li>
-            <strong>Splits artists and genres.</strong> Tags often put several
-            artists or genres in one field. They get split apart on your split
-            indicators (see <a href="/Guides/Configure.html#library">Configure</a>),
-            so "Artist 1, Artist 2" becomes two artists.
-          </li>
-          <li>
-            <strong>Builds albums and artists.</strong> Tracks with the same
-            album name and album artists become one album. Every artist name
-            becomes an artist, and tracks and albums get linked to them.
+            <strong>Builds albums and artists</strong> (see
+            <a href="#albums">Albums</a> and <a href="#artists">Artists</a>)
+            and saves them to the database in batches while reading carries
+            on, so the library fills in as the scan goes.
           </li>
           <li>
             <strong>Matches lyrics.</strong> An <code>.lrc</code> file next to a
             song with the same name becomes that song's lyrics.
           </li>
           <li>
-            <strong>Saves everything</strong> to the database in big batches.
+            <strong>Settles what needed every file.</strong> Some things can only
+            be decided once every file is read, like whether "Rezz &amp;
+            Deathpact" is one artist or two, or who an album with no album artist
+            tag belongs to. Those get a second look here.
           </li>
           <li>
             <strong>Removes what's gone.</strong> Tracks whose files don't exist
@@ -93,22 +117,136 @@
             <a href="/Guides/Playlists.html#collections">Collections</a>.
           </li>
         </ol>
+        <p>
+          A track that was seen before keeps its id, plays, skips, ratings,
+          artwork choice, date added and lyrics, even when its tags change.
+        </p>
+
+        <h2 id="artists">Artists</h2>
+        <p>
+          Tags often put several artists in one field, like
+          <code>Artist 1, Artist 2 feat. Artist 3</code>. Here's how the scanner
+          pulls them apart:
+        </p>
+        <ul>
+          <li>
+            <strong>A multi-artist tag wins.</strong> Taggers like MusicBrainz
+            Picard write an <code>ARTISTS</code> tag (and
+            <code>ALBUMARTISTS</code>) that lists each name on its own. When a
+            file has one, the scanner uses it as is and doesn't split anything.
+            Melon writes these tags too when you edit artists, which is what
+            keeps edits from being split up again.
+          </li>
+          <li>
+            <strong>Otherwise it splits on your split indicators</strong>
+            (<code>,</code> <code>;</code> <code>feat.</code> <code>ft.</code>
+            by default, see <a href="/Guides/Configure.html#library">Configure</a>).
+            Separators inside brackets don't split, but
+            <code>(feat. X)</code> still credits X.
+          </li>
+          <li>
+            <strong>Names with a comma stay whole.</strong> "Tyler, The Creator"
+            and "Earth, Wind &amp; Fire" are on a short built-in list, and any
+            name an <code>ARTISTS</code> tag gives as one value is added to it.
+          </li>
+          <li>
+            <strong><code>&amp;</code> and <code>/</code> split only when one
+            side is a known artist.</strong> They're more often part of a name
+            (Chase &amp; Status, AC/DC) than a separator, so they aren't split
+            indicators. Instead, "Rezz &amp; Deathpact" splits into two if Rezz
+            shows up on their own somewhere in your library, and "King Gizzard
+            &amp; The Lizard Wizard" stays whole because neither side does.
+          </li>
+          <li>
+            <strong>Names match ignoring case.</strong> "keshi" and "Keshi" are
+            one artist, spelled the way it was first stored.
+          </li>
+        </ul>
+
+        <h2 id="albums">Albums</h2>
+        <p>
+          Tracks with the same album name and album artists become one album
+          (ignoring case). The tricky part is files that leave something out:
+        </p>
+        <ul>
+          <li>
+            <strong>No album artist tag.</strong> If the file is flagged as a
+            compilation, or its release type is <code>compilation</code>, the
+            album goes to Various Artists. Otherwise the scanner looks at the
+            other tracks of that album in the same folder. If one artist is on at
+            least 3 in 4 of them, it's theirs, and if not, it's Various Artists.
+            That keeps a DJ mix with a different artist on every track as one
+            album, not thirty.
+          </li>
+          <li>
+            <strong>No album tag.</strong> The track is its own single, named
+            after the track.
+          </li>
+          <li>
+            <strong>No tags at all.</strong> If every other track in its folder
+            is on one album, the file joins that album. If its file name looks
+            like "Artist - Title" and that artist is already in the folder, it
+            gets that artist and title.
+          </li>
+          <li>
+            <strong>Disc folders.</strong> A <code>CD1</code> or
+            <code>Disc 2</code> folder counts as part of its parent folder, so
+            multi-disc sets come out as one album.
+          </li>
+        </ul>
+        <p>
+          The release type comes from the <code>RELEASETYPE</code> tag when there
+          is one (MusicBrainz names: album, single, ep, live, dj-mix,
+          soundtrack, compilation, remix). When there isn't, the scanner guesses
+          from the name ("Live at...", "OST"), then a Various Artists credit,
+          then the size: up to 3 tracks and under 30 minutes is a single, up to 6
+          and under 30 minutes is an EP, and anything bigger is an album. A type
+          set with <a href="/api/UpdateMetadata.html#update-album">Update Album</a>
+          is written to the tags, so it sticks.
+        </p>
+
+        <h3 id="copies-of-a-release">Copies of a Release</h3>
+        <p>
+          Sometimes you have the same release twice, like a vinyl rip next to a
+          hi-res copy, or a deluxe edition next to the standard one. They have
+          the same name and artists, so they'd all land in one album with two of
+          every track.
+        </p>
+        <p>
+          So when an album's tracks are in different folders and their disc and
+          track numbers clash (both folders have disc 1 track 3), each folder
+          becomes its own album. The copies link to each other through the
+          album's <code>Variants</code> list, so a release page can show the
+          other versions. Folders that don't clash, like the two halves of a
+          set, still merge into one.
+        </p>
+        <p>
+          A few details:
+        </p>
+        <ul>
+          <li>Two copies in the same folder (FLAC and MP3 side by side) stay one album, since there's no folder to tell them apart by.</li>
+          <li>On a library that was scanned before, each copy keeps the album most of its tracks were already on, so plays and ratings stay where they were.</li>
+          <li>When a copy's files are removed, it's unlinked from the others.</li>
+        </ul>
 
         <h2 id="supported-files">Supported Files</h2>
         <p>
           <code>.mp3</code>, <code>.flac</code>, <code>.m4a</code>,
-          <code>.aac</code>, <code>.ogg</code>, <code>.wav</code> and
-          <code>.wma</code>, plus <code>.lrc</code> for lyrics. Anything else is
-          ignored.
+          <code>.aac</code>, <code>.ogg</code>, <code>.oga</code>,
+          <code>.opus</code>, <code>.wav</code>, <code>.wma</code>,
+          <code>.aif</code>, <code>.aiff</code>, <code>.alac</code>,
+          <code>.ape</code> and <code>.wv</code> (in any case), plus
+          <code>.lrc</code> for lyrics. Anything else is ignored.
         </p>
 
         <h2 id="failed-files">When a File Fails</h2>
         <p>
           If a file can't be read (a broken file, or tags ATL doesn't
           understand), the scan keeps going and the file and its error are saved to the <code>FailedFiles</code> collection in
-          MongoDB (see <a href="/models/FailedFile.html">FailedFile</a>). There's
-          no page for these in the controllers yet, so check that collection
-          when a song is missing from your library.
+          MongoDB (see <a href="/models/FailedFile.html">FailedFile</a>). The
+          list is cleared at the start of every scan, so it only ever shows what
+          failed last time. There's no page for these in the controllers yet, so
+          check that collection when a song is missing from your library.
         </p>
 
         <h2 id="resetting-the-database">Resetting the Database</h2>
@@ -117,6 +255,11 @@
           library away so you can scan from nothing. It deletes all tracks,
           albums, artists, playlists, collections, queues, stats and failed
           files, and the artwork saved for them.
+        </p>
+        <p>
+          Tracks waiting to be deleted are called off, so their files stay. Tag
+          writes that haven't happened yet are dropped too, so anything edited
+          in the last few seconds might not be in the files.
         </p>
         <p>
           User accounts are kept, with their usernames, passwords and profiles.

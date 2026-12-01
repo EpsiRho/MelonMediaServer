@@ -102,8 +102,19 @@ namespace MelonWebApi.Controllers
             userIds.Add(curId);
 
             List<ResponseTrack> tracks = new List<ResponseTrack>();
+            // Deleted tracks (or ones waiting to be) still show in play history, as a removed song.
+            var removed = LibraryEditor.RemovedIds(ids);
             foreach(var id in ids)
             {
+                if (removed.Contains(id))
+                {
+                    tracks.Add(new ResponseTrack
+                    {
+                        _id = id, Name = "Removed song", Removed = true, Album = new DbLink { _id = "", Name = "" },
+                        TrackArtists = [], TrackGenres = [], Chapters = [], PlayCounts = [], SkipCounts = [], Ratings = []
+                    });
+                    continue;
+                }
                 var trackFilter = Builders<Track>.Filter.Eq("_id", id);
                 var trackProjection = Builders<Track>.Projection.Exclude(x => x.Path)
                                                             .Exclude(x => x.LyricsPath);

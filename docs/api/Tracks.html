@@ -115,6 +115,12 @@
         </li>
         <li><strong>404 Not Found</strong>: If none of the tracks exist.</li>
       </ul>
+      <p>
+        A track that was deleted (or is waiting to be deleted) comes back as a
+        placeholder instead of being left out, so a list of ids from play
+        history or an old queue still lines up:
+        <code>{ "_id": "...", "Name": "Removed song", "Removed": true }</code>.
+      </p>
       <p><strong>Example Request</strong> (using <code>curl</code>):</p>
       <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/tracks?ids=66bc9a9cab7ba419497e616c&amp;ids=66bc9aadab7ba419497e7088"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>

@@ -236,6 +236,8 @@ namespace Melon.Models
         public List<Chapter> Chapters { get; set; }
         public List<string> TrackGenres { get; set; }
         public List<DbLink> TrackArtists { get; set; }
+        /// <summary>True for a track that was deleted: play history still lists it, as a removed song.</summary>
+        public bool Removed { get; set; }
         public ResponseTrack()
         { 
 

@@ -124,5 +124,20 @@ namespace YourNamespace.Controllers
             catch (ArgumentException ex) { return BadRequest(ex.Message); }
             return Ok("Queue cleanup frequency updated successfully.");
         }
+
+        /// <summary>Minutes a deleted track can be recovered before its file is deleted.</summary>
+        [Authorize(Roles = "Admin")]
+        [HttpGet("deletion-grace-minutes")]
+        public IActionResult GetDeletionGraceMinutes() => Ok(ServerAdministration.Instance.GetSettings().DeletionGraceMinutes);
+
+        /// <summary>Sets how many minutes (0 to 43200) a deleted track can be recovered before its file is deleted.</summary>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("deletion-grace-minutes")]
+        public IActionResult SetDeletionGraceMinutes(double minutes)
+        {
+            try { ServerAdministration.Instance.SetDeletionGraceMinutes(minutes); }
+            catch (ArgumentException ex) { return BadRequest(ex.Message); }
+            return Ok("Deletion wait updated.");
+        }
     }
 }

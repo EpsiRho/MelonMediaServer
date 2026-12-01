@@ -7,7 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <meta name="darkreader-lock" />
-    <title>Albums and Artists Management API Docs</title>
+    <title>Creating and Deleting API Docs</title>
     <link rel="stylesheet" href="/styles.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.css">
@@ -20,9 +20,15 @@
     <div class="container">
     <div id="sidebar-placeholder"></div>
     <div class="content">
-        <h1 id="manage-albums-and-artists">Manage Albums and Artists</h1>
-        <p>The <code>CreateDeleteController</code> handles the creation and deletion of albums and artists. These are
-            used primarily for if the scanner produces too many albums or no album due to an issue with track metadata.
+        <h1 id="manage-albums-and-artists">Creating and Deleting</h1>
+        <p>
+            The <code>CreateDeleteController</code> makes albums and artists, and deletes tracks, albums and artists.
+            Everything here needs the <code>Admin</code> role.
+        </p>
+        <p>
+            Deleting is for real: it deletes the audio files from disk. So it doesn't happen right away. A deleted track
+            leaves the library at once, then waits (30 minutes by default) before its file is deleted, and until then you
+            can get it back. More on that in <a href="#deleting">Deleting</a>.
         </p>
         <h2 id="controller-route-api-">Controller Route: <code>/api/</code></h2>
         <p>All routes within the <code>CreateDeleteController</code> are prefixed by <code>/api/</code>.</p>
@@ -41,32 +47,54 @@
                 <tr>
                     <td><code>/api/album/create</code></td>
                     <td>POST</td>
-                    <td>Creates a new album.</td>
-                    <td>Admin</td>
-                </tr>
-                <tr>
-                    <td><code>/api/album/delete</code></td>
-                    <td>POST</td>
-                    <td>Deletes an existing album.</td>
+                    <td>Makes an empty album.</td>
                     <td>Admin</td>
                 </tr>
                 <tr>
                     <td><code>/api/artist/create</code></td>
                     <td>POST</td>
-                    <td>Creates a new artist.</td>
+                    <td>Makes an artist, or finds the one with that name.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/track/delete</code></td>
+                    <td>POST</td>
+                    <td>Deletes tracks.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/album/delete</code></td>
+                    <td>POST</td>
+                    <td>Deletes an album and its tracks.</td>
                     <td>Admin</td>
                 </tr>
                 <tr>
                     <td><code>/api/artist/delete</code></td>
                     <td>POST</td>
-                    <td>Deletes an existing artist.</td>
+                    <td>Deletes an artist's releases and solo tracks.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/trash</code></td>
+                    <td>GET</td>
+                    <td>Lists tracks waiting to be deleted.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/trash/recover</code></td>
+                    <td>POST</td>
+                    <td>Puts tracks waiting to be deleted back.</td>
                     <td>Admin</td>
                 </tr>
             </tbody>
         </table>
         <hr>
         <h3 id="create-album">Create Album</h3>
-        <p>Creates a new album.</p>
+        <p>
+            Makes a new, empty album. An empty album is removed by the next scan, so move tracks to it before then.
+            Usually it's easier to skip this and move tracks to a new album by name with
+            <a href="/api/UpdateMetadata.html#update-track">Update Track</a>, which makes the album for you.
+        </p>
         <p><strong>Details:</strong></p>
         <ul>
             <li><strong>Endpoint</strong>: <code>/api/album/create</code></li>
@@ -79,41 +107,17 @@
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
-            <li><strong>200 OK</strong>: Returns the unique identifier of the newly created album.</li>
-            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
+            <li><strong>200 OK</strong>: Returns the new album's id.</li>
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
-        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/album/<span class="hljs-keyword">create</span><span class="hljs-string">" \
-             -H "</span>Authorization: Bearer &lt;<span class="hljs-keyword">Admin</span>-JWT&gt;<span class="hljs-string">" \
-             -d "</span><span class="hljs-keyword">name</span>=<span class="hljs-keyword">New</span> Album<span class="hljs-string">"</span>
-        </code></pre>
-        <hr>
-        <h3 id="delete-album">Delete Album</h3>
-        <p>Deletes an album by its unique identifier.</p>
-        <p><strong>Details:</strong></p>
-        <ul>
-            <li><strong>Endpoint</strong>: <code>/api/album/delete</code></li>
-            <li><strong>Method</strong>: <code>POST</code></li>
-            <li><strong>Authorization</strong>: JWT with Admin role</li>
-        </ul>
-        <p><strong>Parameters</strong>:</p>
-        <ul>
-            <li><strong>id</strong> (string, required): The unique identifier of the album to delete.</li>
-        </ul>
-        <p><strong>Responses</strong>:</p>
-        <ul>
-            <li><strong>200 OK</strong>: Album deleted successfully.</li>
-            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
-            <li><strong>404 Not Found</strong>: Album not found.</li>
-        </ul>
-        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
-        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/album/delete" \
-             -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
-        </span>     -<span class="ruby">d <span class="hljs-string">"id=612a29ff4f1a2d6f1c1b77aa"</span></span>
-        </code></pre>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/album/create?name=New%20Album" \
+     -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
         <hr>
         <h3 id="create-artist">Create Artist</h3>
-        <p>Creates a new artist.</p>
+        <p>
+            Returns the id of the artist with this name (ignoring case), or makes one if there isn't one. Calling it
+            twice with the same name gives the same artist.
+        </p>
         <p><strong>Details:</strong></p>
         <ul>
             <li><strong>Endpoint</strong>: <code>/api/artist/create</code></li>
@@ -126,18 +130,103 @@
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
-            <li><strong>200 OK</strong>: Returns the unique identifier of the newly created artist.</li>
-            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
+            <li><strong>200 OK</strong>: Returns the artist's id.</li>
+            <li><strong>400 Bad Request</strong>: The name is empty.</li>
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
-        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/artist/<span class="hljs-keyword">create</span><span class="hljs-string">" \
-             -H "</span>Authorization: Bearer &lt;<span class="hljs-keyword">Admin</span>-JWT&gt;<span class="hljs-string">" \
-             -d "</span><span class="hljs-keyword">name</span>=<span class="hljs-keyword">New</span> Artist<span class="hljs-string">"</span>
-        </code></pre>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/artist/create?name=Hotel%20Pools" \
+     -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
+
+        <h2 id="deleting">Deleting</h2>
+        <p>Here's what happens when something is deleted:</p>
+        <ol>
+            <li>
+                <strong>It leaves the library right away.</strong> The track's document moves out of the
+                <code>Tracks</code> collection into <code>Trash</code>, so no library endpoint, search or mix sees it
+                anymore. An album or artist left with nothing waits the same way. Scans leave its file alone.
+            </li>
+            <li>
+                <strong>It waits.</strong> 30 minutes by default. You can change the wait in MelonGUI or MelonCLI
+                (Database, under Maintenance) or with
+                <a href="/api/DatabaseSettings.html#get-deletion-wait">deletion-grace-minutes</a>. Until the wait is
+                over, <a href="#recover">Recover</a> puts it back like nothing happened.
+            </li>
+            <li>
+                <strong>Then it's deleted.</strong> Melon checks every 30 seconds. It deletes the file, the lyrics file
+                if no other track uses it, and the folder if it's empty now (a folder with art or notes left in it
+                stays). The track is taken out of playlists, collections and queues, and an emptied album's or
+                artist's artwork is deleted.
+            </li>
+        </ol>
+        <p>
+            Play history keeps its records. From the moment a track is deleted,
+            <a href="/api/Tracks.html">api/tracks</a> returns it as <code>"Removed song"</code> with
+            <code>Removed: true</code>, and <a href="/api/Stats.html#get-recent-tracks">recent-tracks</a> marks it
+            with <code>Removed: true</code>. That stays after the file is gone.
+        </p>
+        <p>
+            If a file can't be deleted (it's in use, or read-only), the track stays in the trash with a
+            <code>PurgeError</code> and Melon tries again on the next pass.
+        </p>
+        <p>
+            A <a href="/api/DatabaseSettings.html#reset-database">database reset</a> calls off every pending deletion. No
+            file is deleted.
+        </p>
+        <p>The delete endpoints return the same <code>EditResult</code> as the
+            <a href="/api/UpdateMetadata.html#edit-result">edit endpoints</a>, and they're refused with
+            <code>409</code> while a library scan is running.</p>
+        <hr>
+        <h3 id="delete-tracks">Delete Tracks</h3>
+        <p>Deletes tracks and, after the wait, their files.</p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/track/delete</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>ids</strong> (<code>List&lt;string&gt;</code>, required): The track ids. Repeat the parameter for more than one.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: The tracks left the library and will be deleted when the wait is over.</li>
+            <li><strong>404 Not Found</strong>: None of the tracks were found.</li>
+            <li><strong>409 Conflict</strong>: A library scan is running.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/track/delete?ids=612a29ff4f1a2d6f1c1b77aa&amp;ids=612a29ff4f1a2d6f1c1b77ab" \
+     -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
+        <hr>
+        <h3 id="delete-album">Delete Album</h3>
+        <p>Deletes an album, all its tracks, and after the wait, their files.</p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/album/delete</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>id</strong> (string, required): The album id.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: The album left the library and will be deleted when the wait is over.</li>
+            <li><strong>404 Not Found</strong>: Album not found.</li>
+            <li><strong>409 Conflict</strong>: A library scan is running.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/album/delete?id=612a29ff4f1a2d6f1c1b77aa" \
+     -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
         <hr>
         <h3 id="delete-artist">Delete Artist</h3>
-        <p>Deletes an artist by its unique identifier.</p>
-        <p><strong>Details</strong>:</p>
+        <p>
+            Deletes an artist's releases (albums they're the album artist of) and the tracks only they're credited on.
+            On anyone else's tracks they're only taken off the credits, and those files get their tags rewritten
+            instead of being deleted. So deleting one half of a duo keeps their collab tracks under the other half.
+        </p>
+        <p><strong>Details:</strong></p>
         <ul>
             <li><strong>Endpoint</strong>: <code>/api/artist/delete</code></li>
             <li><strong>Method</strong>: <code>POST</code></li>
@@ -145,27 +234,61 @@
         </ul>
         <p><strong>Parameters</strong>:</p>
         <ul>
-            <li><strong>id</strong> (string, required): The unique identifier of the artist to delete.</li>
+            <li><strong>id</strong> (string, required): The artist id.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
-            <li><strong>200 OK</strong>: Artist deleted successfully.</li>
-            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
+            <li><strong>200 OK</strong>: The artist's tracks left the library and will be deleted when the wait is over.</li>
             <li><strong>404 Not Found</strong>: Artist not found.</li>
+            <li><strong>409 Conflict</strong>: A library scan is running.</li>
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
-        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/artist/delete" \
-             -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
-        </span>     -<span class="ruby">d <span class="hljs-string">"id=612a2f394f1a2d6f1c1b77ab"</span></span>
-        </code></pre>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/artist/delete?id=612a2f394f1a2d6f1c1b77ab" \
+     -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
         <hr>
-        <h3 id="notes-">Notes:</h3>
+        <h3 id="list-trash">List Trash</h3>
+        <p>
+            Lists the tracks waiting to be deleted, soonest first. Each one has <code>_id</code>, <code>Name</code>,
+            <code>Album</code>, <code>TrackArtists</code>, who deleted it (<code>DeletedBy</code>, a user id), how
+            (<code>Reason</code>: <code>track</code>, <code>album</code> or <code>artist</code>),
+            <code>DeletedUtc</code>, <code>PurgeAtUtc</code>, <code>SecondsLeft</code>, and <code>PurgeError</code>
+            if its file couldn't be deleted.
+        </p>
+        <p><strong>Details:</strong></p>
         <ul>
-            <li>All operations in this controller require Admin-level permissions.</li>
-            <li>When deleting albums or artists, their associated tracks and other relevant data are updated
-                accordingly.</li>
+            <li><strong>Endpoint</strong>: <code>/api/trash</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
         </ul>
-
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/trash" \
+     -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
+        <hr>
+        <h3 id="recover">Recover</h3>
+        <p>
+            Puts tracks waiting to be deleted back in the library, with their album and artists if those went too. Plays,
+            ratings and playlist entries are all still there, since nothing was taken out of them yet. Once the wait is
+            over it's too late.
+        </p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/trash/recover</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>ids</strong> (<code>List&lt;string&gt;</code>, required): The track ids. Repeat the parameter for more than one.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: The tracks are back. The message says if some of them couldn't be.</li>
+            <li><strong>404 Not Found</strong>: None of the tracks are waiting to be deleted (already deleted, or never were).</li>
+            <li><strong>409 Conflict</strong>: A library scan is running.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/trash/recover?ids=612a29ff4f1a2d6f1c1b77aa" \
+     -H "Authorization: Bearer &lt;Admin-JWT&gt;"</code></pre>
     </div>
     </div>
     <script src="/sidebar.js"></script>

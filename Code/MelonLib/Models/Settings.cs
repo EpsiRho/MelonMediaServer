@@ -28,6 +28,8 @@ namespace Melon.Models
         public Color Error { get; set; }
         public bool UseMenuColor { get; set; }
         public double QueueCleanupWaitInHours { get; set; } = 48;
+        /// <summary>Minutes a deleted track waits (and can be recovered) before its file is deleted.</summary>
+        public double DeletionGraceMinutes { get; set; } = 30;
         /// <summary>Largest artwork upload accepted, in megabytes. Local controllers only.</summary>
         public int MaxArtUploadMegabytes { get; set; } = 20;
         /// <summary>Largest playlist/collection import accepted, in megabytes. Local controllers only.</summary>

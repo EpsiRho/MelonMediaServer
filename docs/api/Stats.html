@@ -466,8 +466,10 @@
       <p><strong>Responses</strong>:</p>
       <ul>
         <li>
-          <strong>200 OK</strong>: Returns a list of recent tracks played by the
-          user.
+          <strong>200 OK</strong>: Returns a list of recent plays, each with
+          <code>TrackId</code>, <code>LogDate</code> and <code>Removed</code>.
+          <code>Removed</code> is true when the track was deleted since. The
+          play stays in history either way.
         </li>
         <li><strong>404 Not Found</strong>: If the user is not found.</li>
       </ul>

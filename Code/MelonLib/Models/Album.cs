@@ -22,6 +22,9 @@
         public List<string> AlbumGenres { get; set; }
         public List<DbLink> AlbumArtists { get; set; }
         public List<DbLink> ContributingArtists { get; set; }
+        /// <summary>The same release from other files: another rip, quality or format (a vinyl rip next to a CD rip).
+        /// Each is its own album; this only links them.</summary>
+        public List<DbLink> Variants { get; set; }
         public Album()
         {
 
@@ -47,6 +50,7 @@
             AlbumGenres = a.AlbumGenres;
             AlbumArtists = a.AlbumArtists;
             ContributingArtists = a.ContributingArtists;
+            Variants = a.Variants;
         }
     }
     public class ResponseAlbum
@@ -70,6 +74,9 @@
         public List<string> AlbumGenres { get; set; }
         public List<DbLink> AlbumArtists { get; set; }
         public List<DbLink> ContributingArtists { get; set; }
+        /// <summary>The same release from other files: another rip, quality or format (a vinyl rip next to a CD rip).
+        /// Each is its own album; this only links them.</summary>
+        public List<DbLink> Variants { get; set; }
         public ResponseAlbum()
         {
 
@@ -95,6 +102,7 @@
             AlbumGenres = a.AlbumGenres;
             AlbumArtists = a.AlbumArtists;
             ContributingArtists = a.ContributingArtists;
+            Variants = a.Variants;
         }
     }
 }

@@ -176,6 +176,18 @@
         Set or update the artist split indicators used to split artist names in
         the artist metadata of track files.
       </p>
+      <p>
+        The default is <code>,</code> <code>;</code> <code>feat.</code>
+        <code>ft.</code>. <code>&amp;</code> and <code>/</code> used to be in it
+        but aren't anymore, since they're more often part of a name (Chase &amp;
+        Status, AC/DC) than a separator. The scanner handles them on its own:
+        see <a href="/Architecture/MelonScanner.html#artists">Artists</a>. Adding
+        them back here makes every <code>&amp;</code> and <code>/</code> split.
+      </p>
+      <p>
+        A file with a multi-artist tag (<code>ARTISTS</code>) isn't split at all,
+        since that tag already lists each name whole.
+      </p>
       <p><strong>Details:</strong></p>
       <ul>
         <li>

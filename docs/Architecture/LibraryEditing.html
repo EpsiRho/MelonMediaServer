@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="darkreader-lock" />
+    <title>Library Editing Architecture Docs</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.css">
+  </head>
+
+<script>hljs.highlightAll();</script>
+  <script>
+    mermaid.initialize({
+        startOnLoad: true,
+        theme: 'dark',
+    });
+</script>
+  <body>
+    <div class="container">
+    <div id="sidebar-placeholder"></div>
+    <div class="content">
+        <h1 id="library-editing">Library Editing</h1>
+        <p>
+          Melon's library comes from your files' tags. So when a tag is wrong and
+          you fix it in Melon, the hard part isn't changing the database, it's
+          making the change stick. If only the database changed, the next scan
+          would read the old tags and put everything back. This page explains
+          how edits and deletes work so they don't get undone. The endpoints
+          themselves are in <a href="/api/UpdateMetadata.html">Metadata Updates</a>
+          and <a href="/api/ManageAlbumsArtists.html">Creating and Deleting</a>.
+        </p>
+
+        <h2 id="how-an-edit-runs">How an Edit Runs</h2>
+        <pre class="mermaid">
+flowchart TD
+    A[Edit request] --> B{Scan running?}
+    B -- yes --> X[409]
+    B -- no --> C[Change the database]
+    C --> D[Update copied names]
+    D --> E[Queue a tag job per file]
+    E --> F[Return EditResult]
+    E -.background.-> G[Tag writer writes files]
+        </pre>
+        <ol>
+          <li>
+            <strong>One at a time.</strong> Edits run one after another, never at
+            the same time, so two edits can't trip over each other. While a scan
+            is running, edits are refused with <code>409</code> instead of
+            waiting, since the scan is reading the same files.
+          </li>
+          <li>
+            <strong>The database changes first.</strong> Clients see the edit as
+            soon as the request returns.
+          </li>
+          <li>
+            <strong>Copied names follow.</strong> Melon copies names into other
+            documents so it doesn't have to look them up every time (a track
+            stores its album's name and its artists' names). A rename updates
+            every copy: artist names on tracks, albums, connected artists and
+            chapters; album names on tracks, variant links and chapters; track
+            names in playlists, collections, queues and chapters.
+          </li>
+          <li>
+            <strong>Each affected file gets a tag job.</strong> Renaming an
+            album touches every track on it, so every one of those files gets
+            a job. The jobs live in the <code>TagJobs</code> collection, so
+            they survive a restart.
+          </li>
+        </ol>
+
+        <h2 id="tag-jobs">Tag Jobs</h2>
+        <p>
+          The tag writer runs in the background and works through jobs, up to
+          200 files at a time. A job doesn't remember what the edit was. It
+          writes whatever the track looks like in the database right now. So
+          five quick edits to one track only cost one file write, and the file
+          always ends up matching the database.
+        </p>
+        <p>What gets written:</p>
+        <ul>
+          <li>Title, album, track and disc number, genres, and the date (or the year, if that's all there is).</li>
+          <li>
+            Artists, twice: in the normal tag (<code>ARTIST</code>,
+            <code>ALBUMARTIST</code>) and in the multi-value tag
+            (<code>ARTISTS</code>, <code>ALBUMARTISTS</code>). The scanner reads
+            the multi-value tag first and never splits it, so names like
+            "Tyler, The Creator" or "Chase &amp; Status" come back whole. See
+            <a href="/Architecture/MelonScanner.html#artists">Artists</a>.
+          </li>
+          <li>ISRC, MusicBrainz id, publisher, release status and release type, under whatever name the file already uses for them (MP3s tagged by Picard spell them differently).</li>
+          <li>Chapters, when the track has some.</li>
+        </ul>
+        <p>
+          A track with no date in the database never gets a date of 0 written
+          over the one in the file. After a file is written, Melon updates the
+          track's last modified time, so a short scan doesn't bother reading it
+          again.
+        </p>
+        <p>
+          If a file can't be written (read-only, open in another program, a
+          format that can't be tagged), it's tried again, up to 3 times. After
+          that it's marked as failed and shows up in
+          <a href="/api/UpdateMetadata.html#jobs">api/update/jobs</a>, where it
+          can be retried. The database keeps the edit either way.
+        </p>
+
+        <h2 id="edits-and-scans">Edits and Scans</h2>
+        <p>
+          Before a scan reads anything, it waits for a running edit to finish and
+          writes every job that's still waiting. So a scan never reads a file
+          that's behind the database, and an edit is never undone by a scan that
+          started a second later.
+        </p>
+        <p>
+          A scan can still change what an edit did when the edit goes against the
+          scanner's rules. For example, merging two copies of a release whose
+          track numbers clash gets them split back into
+          <a href="/Architecture/MelonScanner.html#copies-of-a-release">variants</a>
+          on the next scan, since the files are in different folders and clash.
+        </p>
+
+        <h2 id="merging">Merging</h2>
+        <p>
+          A merge folds duplicates into one target and removes the duplicates.
+          It happens when you ask for one, and also when an edit would make two
+          things the same: renaming an artist to a name another artist has, or
+          renaming an album to the name and artists of another album.
+        </p>
+        <ul>
+          <li>Credits (for artists) or tracks (for albums) move to the target, and their files get new tags.</li>
+          <li>Plays and skips add up per user. The target's ratings stay, and a duplicate's rating only fills in for users who hadn't rated the target.</li>
+          <li>Artwork and bios carry over where the target has none. An artist's genres are added to the target's.</li>
+          <li>Play history in the <code>Stats</code> collection moves to the target.</li>
+        </ul>
+
+        <h2 id="deleting">Deleting</h2>
+        <p>
+          Deleting removes files from disk, so it's built to be undone for a
+          while. It uses three collections:
+        </p>
+        <ul>
+          <li>
+            <strong><code>Trash</code></strong> holds deleted tracks. The whole
+            track document moves here from <code>Tracks</code>. Every library
+            endpoint, search and mix reads from <code>Tracks</code>, so a
+            deleted track is gone from all of them at once without any of them
+            needing to check for it.
+          </li>
+          <li>
+            <strong><code>TrashDocs</code></strong> holds albums and artists
+            that a delete left empty, so recovering a track can bring them back
+            the way they were.
+          </li>
+          <li>
+            <strong><code>RemovedTracks</code></strong> remembers the name of
+            every deleted track, even after its file is gone. That's what lets
+            play history show "Removed song" instead of an id that leads
+            nowhere.
+          </li>
+        </ul>
+        <p>
+          Each trashed track has a time it'll be deleted at: when it was deleted
+          plus the deletion wait (30 minutes by default). Every 30 seconds Melon
+          looks for tracks whose time is up and deletes their file, their lyrics
+          file if nothing else uses it, and their folder if it's empty now. It
+          never deletes a library folder itself. Then the track is taken out of
+          playlists, collections and queues. If the file can't be deleted, the
+          track stays in the trash with the error and is tried again next time.
+        </p>
+        <p>
+          The scanner skips every file that's in the trash, so a track waiting
+          to be deleted doesn't come back in a scan. Changing the wait only
+          applies to tracks deleted afterwards.
+        </p>
+        <p>
+          Recovering puts the track document back in <code>Tracks</code>, brings
+          back its album and artists from <code>TrashDocs</code> if they went
+          too, and recounts the album. Nothing was taken out of playlists yet,
+          so they're whole again.
+        </p>
+      </div>
+    </div>
+    <script src="/sidebar.js"></script>
+  </body>
+</html>
