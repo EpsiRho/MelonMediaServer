@@ -55,9 +55,22 @@ internal static class Platform
     public static Task Open(string path)
     {
         if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path);
-        return Launch(Path.GetFullPath(path));
+        path = Path.GetFullPath(path);
+        return Graphical ? Launch(path) : OpenInTmux(path);
     }
 
+    private static bool Graphical => OperatingSystem.IsWindows() ||
+        (OperatingSystem.IsMacOS() ? !HasVariable("SSH_CONNECTION") : HasVariable("DISPLAY") || HasVariable("WAYLAND_DISPLAY"));
+
+    private static bool HasVariable(string name) => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name));
+
+    private static async Task OpenInTmux(string path)
+    {
+        if (Environment.GetEnvironmentVariable("TMUX_PANE") is { Length: > 0 } pane && Find("tmux") is string tmux &&
+            (Find("mc") ?? Find("nvim") ?? Find("vim")) is string browser &&
+            await Silent(Command(tmux, "split-window", "-t", pane, "--", browser, path), CancellationToken.None) == 0) return;
+        throw new IOException("Failed to open file browser. Run MelonCLI inside tmux with mc, nvim or vim installed.");
+    }
     public static Task Launch(string target)
     {
         var start = OperatingSystem.IsWindows() ? new ProcessStartInfo(target) { UseShellExecute = true } :
