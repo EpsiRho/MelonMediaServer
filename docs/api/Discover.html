@@ -191,7 +191,7 @@
         <p><strong>Parameters</strong>:</p>
         <ul>
             <li><strong>time</strong> (string, required): The specific time (e.g., &quot;10:22:00AM&quot;) around which
-                tracks will be discovered.</li>
+                tracks will be discovered. Include a date and UTC offset, for example <code>2026-12-01T10:22:00-06:00</code>, to use the listener’s time zone.</li>
             <li><strong>span</strong> (int, optional): How many days of plays to look at (default is 5). Plays within 30 minutes either side of <code>time</code> count.</li>
             <li><strong>count</strong> (int, optional): The maximum number of tracks to return (default is 100).</li>
             <li><strong>enableTrackLinks</strong> (bool, optional): If true, enables track links.</li>

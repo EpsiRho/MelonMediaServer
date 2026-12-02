@@ -103,7 +103,7 @@ public sealed class MixLibraryController : ControllerBase
     }
 
     [HttpGet("~/api/playlists/find")]
-    public IActionResult Find(string id, string name = "", string? trackId = null, int page = 0, int count = 100)
+    public IActionResult Find(string id, string name = "", string? trackId = null, int page = 0, int count = 100, bool includeCredits = false)
     {
         if (string.IsNullOrEmpty(Listener)) return Forbid();
         if (page < 0 || count is < 1 or > 500) return BadRequest();
@@ -112,9 +112,20 @@ public sealed class MixLibraryController : ControllerBase
         if (playlist == null) return NotFound();
         var tracks = playlist.GetValue("Tracks", BsonNull.Value);
         if (!tracks.IsBsonArray) return Ok(Array.Empty<int>());
+        HashSet<string> credits = [];
+        if (includeCredits && name.Length > 0)
+        {
+            var ids = tracks.AsBsonArray.OfType<BsonDocument>().Select(link => link.GetValue("_id", "").AsString).Distinct();
+            var f = Builders<BsonDocument>.Filter;
+            var pattern = new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(name), "i");
+            var match = f.In("_id", ids) & (f.Regex("Name", pattern) | f.Regex("Album.Name", pattern) | f.Regex("TrackArtists.Name", pattern));
+            credits = Database.GetCollection<BsonDocument>("Tracks").Find(match)
+                .Project(Builders<BsonDocument>.Projection.Include("_id")).ToList().Select(row => row["_id"].AsString).ToHashSet();
+        }
         var results = tracks.AsBsonArray.Select((link, index) => (link, index)).Where(x => x.link.IsBsonDocument &&
             (trackId == null || x.link.AsBsonDocument.GetValue("_id", "").ToString() == trackId) &&
-            x.link.AsBsonDocument.GetValue("Name", "").ToString()!.Contains(name, StringComparison.OrdinalIgnoreCase));
+            (credits.Contains(x.link.AsBsonDocument.GetValue("_id", "").AsString) ||
+            x.link.AsBsonDocument.GetValue("Name", "").ToString()!.Contains(name, StringComparison.OrdinalIgnoreCase)));
         return Ok(results.Skip((int)Math.Min(int.MaxValue, (long)page * count)).Take(count).Select(x => x.index));
     }
 }
