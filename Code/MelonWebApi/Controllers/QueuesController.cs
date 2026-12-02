@@ -514,8 +514,7 @@ namespace MelonWebApi.Controllers
 
             var qFilter = Builders<PlayQueue>.Filter.Eq(x=>x._id, id);
             var qProjection = Builders<PlayQueue>.Projection.Exclude(x => x.Tracks)
-                                                            .Exclude(x => x.OriginalTrackOrder)
-                                                            .Exclude(x => x.LastListen);
+                                                            .Exclude(x => x.OriginalTrackOrder);
             var queue = QCollection.Find(qFilter).Project(qProjection).ToList()
                                    .Select(x => BsonSerializer.Deserialize<ResponseQueue>(x)).FirstOrDefault();
 
@@ -565,8 +564,7 @@ namespace MelonWebApi.Controllers
             var orFilter = Builders<PlayQueue>.Filter.Or(ownerFilter, viewersFilter, publicViewingFilter, EditorsFilter);
             var andFilter = Builders<PlayQueue>.Filter.And(orFilter, nameFilter);
             var qProjection = Builders<PlayQueue>.Projection.Exclude(x => x.Tracks)
-                                                            .Exclude(x => x.OriginalTrackOrder)
-                                                            .Exclude(x => x.LastListen);
+                                                            .Exclude(x => x.OriginalTrackOrder);
             List<ResponseQueue> Queues = new List<ResponseQueue>();
             if (sortByLastListen)
             {

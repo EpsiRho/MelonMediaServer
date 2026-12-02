@@ -470,12 +470,11 @@ namespace MelonWebApi.Controllers
             var ColCollection = mongoDatabase.GetCollection<Collection>("Collections");
 
             var cFilter = Builders<Collection>.Filter.Eq(x=>x._id, id);
-            var cProjection = Builders<Collection>.Projection.Exclude(x => x.Tracks)
-                                                              .Exclude(x => x.ArtworkPath);
+            var cProjection = Builders<Collection>.Projection.Exclude(x => x.Tracks);
             var cDocs = ColCollection.Find(cFilter).Project(cProjection)
                                      .ToList();
 
-            var collection = cDocs.Select(x => BsonSerializer.Deserialize<ResponseCollection>(x)).FirstOrDefault();
+            var collection = cDocs.Select(x => MixResult.Read<ResponseCollection>(x)).FirstOrDefault();
 
             if (collection != null)
             {
@@ -512,7 +511,7 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If Collection cannot be found.</response>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("search")]
-        public ObjectResult SearchCollections(int page, int count, string name="", string tag = "")
+        public ObjectResult SearchCollections(int page, int count, string name="", string tag = "", bool includeTotal = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -536,19 +535,19 @@ namespace MelonWebApi.Controllers
             var EditorsFilter = Builders<Collection>.Filter.AnyEq(x => x.Editors, curId);
 
             // Combine filters with OR
-            var combinedFilter = Builders<Collection>.Filter.Or(ownerFilter, viewersFilter, publicViewingFilter, EditorsFilter);
+            var combinedFilter = Builders<Collection>.Filter.Or(ownerFilter, viewersFilter, publicViewingFilter, EditorsFilter, Builders<Collection>.Filter.Eq(x => x.PublicEditing, true));
             combinedFilter = combinedFilter & Builders<Collection>.Filter.Regex(x=>x.Name, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(name ?? ""), "i"));
             if (!string.IsNullOrWhiteSpace(tag))
                 combinedFilter = combinedFilter & Builders<Collection>.Filter.Regex("Tags", new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(tag.Trim()) + "$", "i"));
-            var plstProjection = Builders<Collection>.Projection.Exclude(x => x.Tracks)
-                                                              .Exclude(x => x.ArtworkPath);
+            var plstProjection = Builders<Collection>.Projection.Exclude(x => x.Tracks);
 
-            Collections.AddRange(ColCollection.Find(combinedFilter)
+            if (includeTotal) Response.Headers["X-Total-Count"] = ColCollection.CountDocuments(combinedFilter).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Collections.AddRange(ColCollection.Find(combinedFilter).SortBy(x => x._id)
                                           .Project(plstProjection)
                                           .Skip(page * count)
                                           .Limit(count)
                                           .ToList()
-                                          .Select(x => BsonSerializer.Deserialize<ResponseCollection>(x)));
+                                          .Select(x => MixResult.Read<ResponseCollection>(x)));
 
 
             args.SendEvent("List of Collections sent", 200, Program.mWebApi);

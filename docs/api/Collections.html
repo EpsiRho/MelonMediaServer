@@ -21,6 +21,7 @@
     <div id="sidebar-placeholder"></div>
     <div class="content">
         <h1 id="collections-controller-documentation">Collections Controller Documentation</h1>
+      <p>Collection summaries include <code>HasArtwork</code>. To store personal mix preferences, send <code>PUT /api/mixes/preferences?kind=collection&amp;id=…&amp;pinned=true&amp;added=true</code>. The kind can also be <code>playlist</code>. Omitted flags keep their values. Read your own entries with <code>GET /api/mixes/library?page=0&amp;count=100</code>.</p>
         <p>The <code>CollectionsController</code> provides APIs for managing collections of tracks, including creating,
             updating, deleting, and retrieving collections. Collections allow users to create auto-generated playlists
             using filters based on metadata. It also supports setting permissions for who can view and edit a

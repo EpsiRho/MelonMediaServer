@@ -369,7 +369,7 @@ namespace Melon.LocalClasses
             };
         }
 
-        public static List<Track> FindTracks(List<string> AndFilters, List<string> OrFilters, string UserId, int page, int count, string sort = "NameAsc")
+        public static List<Track> FindTracks(List<string> AndFilters, List<string> OrFilters, string UserId, int page, int count, string sort = "NameAsc", Action<long>? reportTotal = null)
         {
             if(AndFilters == null)
             {
@@ -573,6 +573,7 @@ namespace Melon.LocalClasses
 
             try
             {
+                reportTotal?.Invoke(TracksCollection.CountDocuments(combinedFilter));
                 SortDefinition<Track> sortDefinition = null;
                 bool needsAggregate = false;
                 switch (sort)
@@ -595,9 +596,11 @@ namespace Melon.LocalClasses
                     case "ReleaseDateAsc":
                         sortDefinition = Builders<Track>.Sort.Ascending(x => x.ReleaseDate).Ascending(x => x.Name);
                         break;
+                    case "RatingDesc":
                     case "PlayCountDesc":
                         needsAggregate = true;
                         break;
+                    case "RatingAsc":
                     case "PlayCountAsc":
                         needsAggregate = true;
                         break;
@@ -642,7 +645,7 @@ namespace Melon.LocalClasses
                         { "PlayCounts", 1 },
                         { "SortValue", new BsonDocument("$let", new BsonDocument {
                             { "vars", new BsonDocument("filteredItems", new BsonDocument("$filter", new BsonDocument {
-                                { "input", "$PlayCounts" },
+                                { "input", sort.StartsWith("Rating") ? "$Ratings" : "$PlayCounts" },
                                 { "as", "item" },
                                 { "cond", new BsonDocument("$eq", new BsonArray { "$$item.UserId", UserId }) }
                             })) },
@@ -678,21 +681,23 @@ namespace Melon.LocalClasses
                     .Include("_id");
                     switch (sort)
                     {
+                        case "RatingDesc":
                         case "PlayCountDesc":
                             var pipeline = TracksCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseTrackProjection)
-                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
+                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 }, { "_id", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Track>(projection);
 
                             return pipeline.ToList();
+                        case "RatingAsc":
                         case "PlayCountAsc":
                             var pipelineAsc = TracksCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseTrackProjection)
-                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
+                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 }, { "_id", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Track>(projection);
@@ -720,7 +725,7 @@ namespace Melon.LocalClasses
             return null;
         }
 
-        public static List<Album> FindAlbums(List<string> AndFilters, List<string> OrFilters, string UserId, int page, int count, string sort = "NameAsc")
+        public static List<Album> FindAlbums(List<string> AndFilters, List<string> OrFilters, string UserId, int page, int count, string sort = "NameAsc", Action<long>? reportTotal = null)
         {
             if (AndFilters == null)
             {
@@ -950,6 +955,7 @@ namespace Melon.LocalClasses
 
             try
             {
+                reportTotal?.Invoke(AlbumsCollection.CountDocuments(combinedFilter));
                 SortDefinition<Album> sortDefinition = null;
                 bool needsAggregate = false;
                 switch (sort)
@@ -972,9 +978,11 @@ namespace Melon.LocalClasses
                     case "ReleaseDateAsc":
                         sortDefinition = Builders<Album>.Sort.Ascending(x => x.ReleaseDate).Ascending(x => x.Name);
                         break;
+                    case "RatingDesc":
                     case "PlayCountDesc":
                         needsAggregate = true;
                         break;
+                    case "RatingAsc":
                     case "PlayCountAsc":
                         needsAggregate = true;
                         break;
@@ -1005,7 +1013,7 @@ namespace Melon.LocalClasses
                         { "PlayCounts", 1 },
                         { "SortValue", new BsonDocument("$let", new BsonDocument {
                             { "vars", new BsonDocument("filteredItems", new BsonDocument("$filter", new BsonDocument {
-                                { "input", "$PlayCounts" },
+                                { "input", sort.StartsWith("Rating") ? "$Ratings" : "$PlayCounts" },
                                 { "as", "item" },
                                 { "cond", new BsonDocument("$eq", new BsonArray { "$$item.UserId", UserId }) }
                             })) },
@@ -1035,21 +1043,23 @@ namespace Melon.LocalClasses
 
                     switch (sort)
                     {
+                        case "RatingDesc":
                         case "PlayCountDesc":
                             var pipeline = AlbumsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
+                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 }, { "_id", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Album>(projection);
 
                             return pipeline.ToList();
+                        case "RatingAsc":
                         case "PlayCountAsc":
                             var pipelineAsc = AlbumsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
+                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 }, { "_id", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Album>(projection);
@@ -1076,7 +1086,7 @@ namespace Melon.LocalClasses
             }
             return null;
         }
-        public static List<Artist> FindArtists(List<string> AndFilters, List<string> OrFilters, string UserId, int page, int count, string sort = "NameAsc")
+        public static List<Artist> FindArtists(List<string> AndFilters, List<string> OrFilters, string UserId, int page, int count, string sort = "NameAsc", Action<long>? reportTotal = null)
         {
             if (AndFilters == null)
             {
@@ -1254,6 +1264,7 @@ namespace Melon.LocalClasses
 
             try
             {
+                reportTotal?.Invoke(ArtistsCollection.CountDocuments(combinedFilter));
                 SortDefinition<Artist> sortDefinition = null;
                 bool needsAggregate = false;
                 switch (sort)
@@ -1270,9 +1281,11 @@ namespace Melon.LocalClasses
                     case "DateAddedAsc":
                         sortDefinition = Builders<Artist>.Sort.Ascending(x => x.DateAdded).Ascending(x => x.Name);
                         break;
+                    case "RatingDesc":
                     case "PlayCountDesc":
                         needsAggregate = true;
                         break;
+                    case "RatingAsc":
                     case "PlayCountAsc":
                         needsAggregate = true;
                         break;
@@ -1297,7 +1310,7 @@ namespace Melon.LocalClasses
                         { "PlayCounts", 1 },
                         { "SortValue", new BsonDocument("$let", new BsonDocument {
                             { "vars", new BsonDocument("filteredItems", new BsonDocument("$filter", new BsonDocument {
-                                { "input", "$PlayCounts" },
+                                { "input", sort.StartsWith("Rating") ? "$Ratings" : "$PlayCounts" },
                                 { "as", "item" },
                                 { "cond", new BsonDocument("$eq", new BsonArray { "$$item.UserId", UserId }) }
                             })) },
@@ -1320,21 +1333,23 @@ namespace Melon.LocalClasses
                         .Include("DateAdded");
                     switch (sort)
                     {
+                        case "RatingDesc":
                         case "PlayCountDesc":
                             var pipeline = ArtistsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 } })
+                                            .Sort(new BsonDocument { { "SortValue", -1 }, { "Name", 1 }, { "_id", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Artist>(projection);
 
                             return pipeline.ToList();
+                        case "RatingAsc":
                         case "PlayCountAsc":
                             var pipelineAsc = ArtistsCollection.Aggregate(SortToDisk)
                                             .Match(combinedFilter)
                                             .Project(responseAlbumProjection)
-                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 } })
+                                            .Sort(new BsonDocument { { "SortValue", 1 }, { "Name", 1 }, { "_id", 1 } })
                                             .Skip(page * count)
                                             .Limit(count)
                                             .Project<Artist>(projection);

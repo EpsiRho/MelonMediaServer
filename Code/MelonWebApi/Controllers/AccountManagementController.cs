@@ -38,13 +38,6 @@ public sealed class AccountManagementController : ControllerBase
     [HttpPost("auth/invites/revoke")]
     public IActionResult Revoke([FromBody] string code) { Admin.RevokeInvite(code); return NoContent(); }
 
-    [HttpGet("api/stats/summary")]
-    public IActionResult Summary(string userId = "", int days = 7)
-    {
-        try { return Ok(Admin.GetListeningSummary(userId, days)); }
-        catch (ArgumentException ex) { return BadRequest(ex.Message); }
-    }
-
     public sealed record ResetRequest(string Code, string Password);
 
     [AllowAnonymous]

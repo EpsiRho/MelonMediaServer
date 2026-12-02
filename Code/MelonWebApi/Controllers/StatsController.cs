@@ -19,6 +19,20 @@ namespace MelonWebApi.Controllers
     [Route("api/stats")]
     public class StatsController : ControllerBase
     {
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("summary")]
+        public IActionResult Summary(string userId = "", int days = 7)
+        {
+            if (!User.IsInRole("Admin"))
+            {
+                var listener = User.FindFirstValue(ClaimTypes.UserData);
+                if (string.IsNullOrEmpty(listener) || (userId.Length > 0 && userId != listener)) return Forbid();
+                userId = listener;
+            }
+            try { return Ok(ServerAdministration.Instance.GetListeningSummary(userId, days)); }
+            catch (ArgumentException ex) { return BadRequest(ex.Message); }
+        }
+
         private readonly ILogger<StatsController> _logger;
 
         public StatsController(ILogger<StatsController> logger)

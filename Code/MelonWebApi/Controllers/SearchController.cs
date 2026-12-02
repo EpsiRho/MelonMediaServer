@@ -32,11 +32,11 @@ namespace MelonWebApi.Controllers
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("features")]
-        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist" }) { StatusCode = 200 };
+        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist", "queue-last-listen", "rating-sort", "search-total", "artist-partial-edit", "playlist-import-id", "mix-details", "mix-library", "playlist-find", "mix-art" }) { StatusCode = 200 };
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("tracks")]
-        public ObjectResult SearchTracks(int page = 0, int count = 100, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string sort = "NameAsc")
+        public ObjectResult SearchTracks(int page = 0, int count = 100, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string sort = "NameAsc", bool includeTotal = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -50,7 +50,9 @@ namespace MelonWebApi.Controllers
                     { "sort", sort },
                 });
 
-            var tracks = MelonAPI.FindTracks(andFilters, orFilters, curId, page, count, sort);
+            if (includeTotal) Response.Headers["X-Total-Count"] = "0";
+            var tracks = MelonAPI.FindTracks(andFilters, orFilters, curId, page, count, sort,
+                includeTotal ? n => Response.Headers["X-Total-Count"] = n.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
 
             if(tracks == null || tracks.Count == 0)
             {
@@ -88,7 +90,7 @@ namespace MelonWebApi.Controllers
         }
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("albums")]
-        public ObjectResult SearchAlbums (int page = 0, int count = 100, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string sort = "NameAsc")
+        public ObjectResult SearchAlbums (int page = 0, int count = 100, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string sort = "NameAsc", bool includeTotal = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -102,7 +104,9 @@ namespace MelonWebApi.Controllers
                     { "sort", sort },
                 });
 
-            var albums = MelonAPI.FindAlbums(andFilters, orFilters, curId, page, count, sort);
+            if (includeTotal) Response.Headers["X-Total-Count"] = "0";
+            var albums = MelonAPI.FindAlbums(andFilters, orFilters, curId, page, count, sort,
+                includeTotal ? n => Response.Headers["X-Total-Count"] = n.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
 
             if (albums == null || albums.Count == 0)
             {
@@ -140,7 +144,7 @@ namespace MelonWebApi.Controllers
         }
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("artists")]
-        public ObjectResult SearchArtists(int page = 0, int count = 100, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string sort = "NameAsc")
+        public ObjectResult SearchArtists(int page = 0, int count = 100, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null, string sort = "NameAsc", bool includeTotal = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -154,7 +158,9 @@ namespace MelonWebApi.Controllers
                     { "sort", sort },
                 });
 
-            var artists = MelonAPI.FindArtists(andFilters, orFilters, curId, page, count, sort);
+            if (includeTotal) Response.Headers["X-Total-Count"] = "0";
+            var artists = MelonAPI.FindArtists(andFilters, orFilters, curId, page, count, sort,
+                includeTotal ? n => Response.Headers["X-Total-Count"] = n.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
 
             if (artists == null || artists.Count == 0)
             {

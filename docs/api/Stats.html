@@ -19,6 +19,7 @@
     <div id="sidebar-placeholder"></div>
     <div class="content">
       <h1 id="stats-apis-documentation">Stats APIs Documentation</h1>
+      <p>Log one container play with <code>POST /api/stats/mix-play?kind=playlist&amp;id=…</code> (also accepts <code>collection</code>). Read counts and most recent play times with <code>GET /api/stats/mixes?sort=recent</code> or <code>sort=top</code>. Both read routes for mix entries use zero-based pages of up to 500. Only administrators can supply a different userId for statistics. Listening time is the sum in milliseconds of track durations on matching play events.</p>
       <p>
         The <code>StatsController</code> handles logging and retrieving play
         statistics, including track plays, skips, ratings, listening times, and
