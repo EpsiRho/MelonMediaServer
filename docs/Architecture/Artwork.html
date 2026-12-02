@@ -22,25 +22,43 @@
         <h1 id="artwork-management">Artwork</h1>
         <p>
           Melon gets artwork from a few places: the pictures embedded in your
-          music files, artwork people upload, and for artists, online sources
-          called artwork providers. Anything without art gets Melon's default
-          image.
+          music files, cover images in your album folders, artwork people
+          upload, and online sources called artwork providers. Your own art
+          always comes first; providers only fill in what's missing. Anything
+          still without art gets Melon's default image.
         </p>
 
         <h2 id="where-art-comes-from">Where Art Comes From</h2>
         <ul>
           <li><strong>Tracks</strong> use the pictures inside the file's own tags.</li>
           <li>
-            <strong>Albums</strong> don't have their own art unless someone
-            uploads some. Until then, an album uses the art of its first track
-            that has any.
+            <strong>Albums</strong> use, in order: an uploaded cover, the art of
+            their first track that has any, a cover image in the album's folder
+            (<code>cover.jpg</code>, <code>folder.png</code> and the like), and
+            last, a cover a provider found. A found cover never replaces one of
+            your own: if you add art later, yours shows instead.
           </li>
           <li>
-            <strong>Artists</strong> get their picture and banner from artwork
-            providers, or from an upload.
+            <strong>Artists</strong> get a picture, a logo, a banner and a
+            background from providers, or from uploads.
           </li>
           <li><strong>Playlists and collections</strong> only have art if someone uploads it.</li>
         </ul>
+        <p>Artists have four kinds of art:</p>
+        <table>
+          <thead><tr><th>Kind</th><th>Shape</th><th>Get it from</th></tr></thead>
+          <tbody>
+            <tr><td>Picture</td><td>Square</td><td><code>/api/download/artist-pfp</code></td></tr>
+            <tr><td>Logo</td><td>Wide, on a transparent background</td><td><code>/api/download/artist-logo</code> (404 when there's none)</td></tr>
+            <tr><td>Banner</td><td>A thin strip, about 1000×185</td><td><code>/api/download/artist-banner</code></td></tr>
+            <tr><td>Landscape</td><td>16:9, for TVs and wide screens</td><td><code>/api/download/artist-landscape</code></td></tr>
+          </tbody>
+        </table>
+        <p>
+          Servers before this used "banner" for 16:9 backgrounds. The first
+          artwork scan after updating moves any banner shaped like a background
+          over to landscape, uploaded or not, and leaves real strips where they are.
+        </p>
         <p>
           You upload with the <a href="/api/ArtUpload.html">Art Upload</a>
           endpoints, remove with <a href="/api/ArtDeletion.html">Art Deletion</a>,
@@ -49,14 +67,15 @@
 
         <h2 id="artwork-providers">Artwork Providers</h2>
         <p>
-          A provider is an online source Melon can ask for artist pictures and
-          banners. Melon comes with two:
+          A provider is an online source Melon can ask for artist art and album
+          covers. Melon comes with three:
         </p>
         <table>
           <thead><tr><th>Provider</th><th>Gives</th><th>Needs</th></tr></thead>
           <tbody>
-            <tr><td>Deezer</td><td>Artist pictures</td><td>Nothing, it's on by default.</td></tr>
-            <tr><td>fanart.tv</td><td>Artist pictures and banners</td><td>A free API key, and the artist's MusicBrainz id in your tags.</td></tr>
+            <tr><td>TheAudioDB</td><td>Logos, pictures, banners, backgrounds, album covers</td><td>Nothing, it's on by default. It uses TheAudioDB's shared free key, which allows 30 lookups a minute. A supporter key from TheAudioDB raises that to 100.</td></tr>
+            <tr><td>Deezer</td><td>Pictures, album covers</td><td>Nothing, it's on by default.</td></tr>
+            <tr><td>fanart.tv</td><td>Logos, pictures, banners, backgrounds, album covers</td><td>A free API key.</td></tr>
           </tbody>
         </table>
         <p>
@@ -66,14 +85,54 @@
           can add more providers, see <a href="/Plugins/IHost.html#artwork">IHost</a>.
         </p>
 
+        <h2 id="the-artwork-scan">The Artwork Scan</h2>
+        <p>
+          By default the artwork scan runs right after each library scan, never
+          at the same time: the library scan finishes first so the artwork scan
+          sees every file, including the rest of a half-copied album. You can
+          turn that off and run it by hand from the controllers.
+        </p>
+        <p>
+          It goes through artists missing any kind of art, then albums with no
+          cover of their own. Anything it asked about and found nothing for
+          waits 30 days before it's asked again, unless you choose "Retry
+          everything checked recently". A kind of art added in an update is
+          looked for right away.
+        </p>
+        <p>
+          Matching goes by MusicBrainz ids when Melon has them, and by name when
+          it doesn't:
+        </p>
+        <ul>
+          <li>Ids in your tags (from Picard, beets and the like) are used first.</li>
+          <li>
+            Without them, Melon looks the artist up on MusicBrainz by name and
+            uses your albums to tell apart artists who share a name. If it still
+            can't tell, it leaves the artist alone rather than guess.
+          </li>
+          <li>
+            Album covers by name need both the album title and the artist to
+            match. Edition notes like "(Deluxe Edition)" or "[Remastered]" are
+            ignored when comparing titles.
+          </li>
+          <li>
+            Each image has to be the right shape for its kind, so a square photo
+            never ends up as a banner.
+          </li>
+        </ul>
+
         <h2 id="how-its-stored">How It's Stored</h2>
         <p>
           Track art stays inside the track's file. Everything else is saved in
-          Melon's data folder, named by the object's id and the image's index:
-          <code>ArtistPfps/66bc9aadab7ba419497e6a97-0.jpeg</code>.
+          Melon's data folder (<code>ArtistPfps</code>, <code>ArtistLogos</code>,
+          <code>ArtistBanners</code>, <code>ArtistLandscapes</code>,
+          <code>AlbumArts</code> and so on), named by the object's id:
+          <code>ArtistPfps/66bc9aadab7ba419497e6a97-0.jpeg</code>. Covers found
+          online are saved as <code>AlbumArts/&lt;album id&gt;-fetched.jpeg</code>,
+          apart from uploaded ones.
         </p>
         <p>
-          Tracks, albums, and artist pictures and banners can have more than one
+          Tracks, albums, and each kind of artist art can have more than one
           image, and tracks, albums and artists have a property for which one is
           the default. Playlists, collections, and the default artwork only have
           one at a time.

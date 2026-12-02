@@ -182,6 +182,11 @@ namespace Melon.LocalClasses
                     File.Delete(file);
                 }
             }
+            foreach (var folder in new[] { "ArtistLogos", "ArtistLandscapes" })
+            {
+                var dir = Path.Combine(StateManager.melonPath, folder);
+                if (Directory.Exists(dir)) foreach (var file in Directory.GetFiles(dir)) File.Delete(file);
+            }
             if (Directory.Exists($"{StateManager.melonPath}/Assets/"))
             {
                 foreach (var file in Directory.GetFiles($"{StateManager.melonPath}/Assets/"))
@@ -604,6 +609,9 @@ namespace Melon.LocalClasses
                 album.ReleaseType = releaseType;
                 album.ReleaseDate = fileMetadata.Date ?? DateTime.MinValue;
                 album.AlbumGenres = trackGenres;
+                album.MusicBrainzReleaseGroupId = MusicBrainzTags.One(fileMetadata, "MUSICBRAINZ_RELEASEGROUPID", "MusicBrainz Release Group Id");
+                album.MusicBrainzReleaseId = MusicBrainzTags.One(fileMetadata, "MUSICBRAINZ_ALBUMID", "MusicBrainz Album Id");
+                album.MusicBrainzArtistIds = MusicBrainzTags.Many(fileMetadata, "MUSICBRAINZ_ALBUMARTISTID", "MusicBrainz Album Artist Id");
 
                 var trackDoc = new ProtoTrack()
                 {
@@ -983,6 +991,10 @@ namespace Melon.LocalClasses
                     }
                     album.ReleaseDate = sTracks.Select(t => t.Album.ReleaseDate).Where(d => d > DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Min();
                     album.AlbumGenres = sTracks.SelectMany(t => t.TrackGenres ?? new List<string>()).Distinct().ToList();
+                    // Tagged IDs win; without tags, an ID the artwork scan looked up stays.
+                    album.MusicBrainzReleaseGroupId = sTracks.Select(t => t.Album.MusicBrainzReleaseGroupId).FirstOrDefault(id => !string.IsNullOrEmpty(id)) ?? album.MusicBrainzReleaseGroupId;
+                    album.MusicBrainzReleaseId = sTracks.Select(t => t.Album.MusicBrainzReleaseId).FirstOrDefault(id => !string.IsNullOrEmpty(id)) ?? album.MusicBrainzReleaseId;
+                    album.MusicBrainzArtistIds = sTracks.Select(t => t.Album.MusicBrainzArtistIds).FirstOrDefault(ids => ids is { Count: > 0 }) ?? album.MusicBrainzArtistIds;
                     album.AlbumArtPaths ??= new List<string>();
                     album.PlayCounts ??= new List<UserStat>();
                     album.Ratings ??= new List<UserStat>();

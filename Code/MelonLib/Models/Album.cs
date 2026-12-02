@@ -25,6 +25,17 @@
         /// <summary>The same release from other files: another rip, quality or format (a vinyl rip next to a CD rip).
         /// Each is its own album; this only links them.</summary>
         public List<DbLink> Variants { get; set; }
+        /// <summary>From the files' MusicBrainz tags, or looked up by the artwork scan. Null until known.</summary>
+        public string? MusicBrainzReleaseGroupId { get; set; }
+        /// <summary>From the files' MusicBrainz tags.</summary>
+        public string? MusicBrainzReleaseId { get; set; }
+        /// <summary>The album artists' MusicBrainz IDs from the files' tags, in tag order.</summary>
+        public List<string>? MusicBrainzArtistIds { get; set; }
+        /// <summary>A cover found online, in AlbumArts. Only shown when the album has no cover of its own: uploaded,
+        /// embedded in its files, or an image in its folder.</summary>
+        public string? FetchedArtPath { get; set; }
+        /// <summary>When online artwork providers were last asked about this album.</summary>
+        public DateTime? ArtworkCheckedUtc { get; set; }
         public Album()
         {
 

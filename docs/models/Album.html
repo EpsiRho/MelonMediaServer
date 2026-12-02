@@ -146,6 +146,31 @@
               A list of file paths or URLs to the album&#39;s artwork images.
             </td>
           </tr>
+          <tr>
+              <td><code>FetchedArtPath</code></td>
+              <td><code>string?</code></td>
+              <td>A cover the artwork scan found online. Only shown when the album has no cover of its own. Not sent to clients.</td>
+          </tr>
+          <tr>
+              <td><code>MusicBrainzReleaseGroupId</code></td>
+              <td><code>string?</code></td>
+              <td>From the files&#39; tags, or looked up by the artwork scan.</td>
+          </tr>
+          <tr>
+              <td><code>MusicBrainzReleaseId</code></td>
+              <td><code>string?</code></td>
+              <td>From the files&#39; tags.</td>
+          </tr>
+          <tr>
+              <td><code>MusicBrainzArtistIds</code></td>
+              <td><code>List&lt;string&gt;?</code></td>
+              <td>The album artists&#39; MusicBrainz ids from the files&#39; tags.</td>
+          </tr>
+          <tr>
+              <td><code>ArtworkCheckedUtc</code></td>
+              <td><code>DateTime?</code></td>
+              <td>When the artwork scan last asked providers about this album.</td>
+          </tr>
         </tbody>
       </table>
       <h3 id="genres-and-artists">Genres and Artists</h3>

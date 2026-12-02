@@ -130,7 +130,7 @@ Host.Administration.SetQueueCleanupHours(48);</code></pre>
       <h2 id="artwork">Artwork</h2>
       <p>
         Register an <code>IArtworkProvider</code> to add a source of artist
-        pictures and banners. Admins enable, order, and give API keys to
+        pictures, logos, banners and backgrounds, and album covers. Admins enable, order, and give API keys to
         providers from the controllers. Melon asks enabled providers in priority
         order and keeps the first image found for each kind.
       </p>
@@ -146,14 +146,19 @@ public interface IArtworkProvider
     string Id { get; }                       // stable, lowercase, e.g. "deezer"
     string Name { get; }
     string Description { get; }
-    IReadOnlyCollection&lt;ArtworkKind&gt; Kinds { get; }   // ArtistPicture, ArtistBanner
+    IReadOnlyCollection&lt;ArtworkKind&gt; Kinds { get; }   // ArtistPicture, ArtistBanner, ArtistLandscape, ArtistLogo, AlbumCover
     bool RequiresApiKey =&gt; false;
+    bool AcceptsApiKey =&gt; RequiresApiKey;   // true: works without a key, does more with one
     string? ApiKeyUrl =&gt; null;
     bool RequiresMusicBrainzId =&gt; false;
     bool EnabledByDefault =&gt; false;
 
     Task&lt;IReadOnlyList&lt;ArtworkCandidate&gt;&gt; FindArtistArtworkAsync(
         ArtworkQuery query, ArtworkProviderContext context, CancellationToken cancellation);
+
+    // Only called when Kinds has AlbumCover. Returns nothing unless you override it.
+    Task&lt;IReadOnlyList&lt;ArtworkCandidate&gt;&gt; FindAlbumArtworkAsync(
+        AlbumArtworkQuery query, ArtworkProviderContext context, CancellationToken cancellation);
 }</code></pre>
       <pre><code class="language-csharp">public int Execute()  { Host.Artwork.Register(new MyProvider()); return 0; }
 public int Destroy()  { Host.Artwork.Unregister("my-provider"); return 0; }</code></pre>
@@ -162,6 +167,8 @@ public int Destroy()  { Host.Artwork.Unregister("my-provider"); return 0; }</cod
         <li>Throw <code>UnauthorizedAccessException</code> when the API key is rejected.</li>
         <li>Use <code>context.Http</code>. It already sends Melon's User-Agent; don't dispose it.</li>
         <li>Providers own their rate limiting.</li>
+        <li>Melon checks each image's shape against the kind you said it is: banners must be strips (3:1 or wider),
+          backgrounds about 16:9, album covers about square. Anything else is skipped.</li>
       </ul>
       <p>See <a href="/Architecture/Artwork.html">Artwork</a>.</p>
     </div>

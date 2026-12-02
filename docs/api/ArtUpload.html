@@ -58,6 +58,18 @@
                     <td>Admin</td>
                 </tr>
                 <tr>
+                    <td><code>/api/art/upload/artist-logo</code></td>
+                    <td>POST</td>
+                    <td>Add an artist's logo.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/art/upload/artist-landscape</code></td>
+                    <td>POST</td>
+                    <td>Add an artist's 16:9 background.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
                     <td><code>/api/art/upload/album-art</code></td>
                     <td>POST</td>
                     <td>Uploads artwork for a specific album.</td>
@@ -166,6 +178,62 @@
              -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
         </span>     -<span class="ruby">F <span class="hljs-string">"id=66bc9aadab7ba419497e6a97"</span> \
         </span>     -<span class="ruby">F <span class="hljs-string">"image=@/path/to/your/artwork.jpg"</span></span>
+        </code></pre>
+        <hr>
+        <h3 id="upload-artist-logo">Upload Artist Logo</h3>
+        <p>Adds a logo for an artist. Use a PNG with a transparent background: clients draw it over art in place of the artist's name. The transparency is kept.</p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/art/upload/artist-logo</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+            <li><strong>Consumes</strong>: <code>multipart/form-data</code></li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
+            <li><strong>image</strong> (IFormFile, required): The logo.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Logo uploaded.</li>
+            <li><strong>400 Bad Request</strong>: The image couldn't be read.</li>
+            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
+            <li><strong>404 Not Found</strong>: Artist not found.</li>
+        </ul>
+        <p><strong>Example Request</strong>:</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/art/upload/artist-logo" \
+             -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
+        </span>     -<span class="ruby">F <span class="hljs-string">"id=66bc9aadab7ba419497e6a97"</span> \
+        </span>     -<span class="ruby">F <span class="hljs-string">"image=@/path/to/your/logo.png"</span></span>
+        </code></pre>
+        <hr>
+        <h3 id="upload-artist-landscape">Upload Artist Landscape</h3>
+        <p>Adds a 16:9 background for an artist, for TVs and wide screens.</p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/art/upload/artist-landscape</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+            <li><strong>Consumes</strong>: <code>multipart/form-data</code></li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
+            <li><strong>image</strong> (IFormFile, required): The background.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Background uploaded.</li>
+            <li><strong>400 Bad Request</strong>: The image couldn't be read.</li>
+            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
+            <li><strong>404 Not Found</strong>: Artist not found.</li>
+        </ul>
+        <p><strong>Example Request</strong>:</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/art/upload/artist-landscape" \
+             -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
+        </span>     -<span class="ruby">F <span class="hljs-string">"id=66bc9aadab7ba419497e6a97"</span> \
+        </span>     -<span class="ruby">F <span class="hljs-string">"image=@/path/to/your/background.png"</span></span>
         </code></pre>
         <hr>
         <h3 id="upload-album-artwork">Upload Album Artwork</h3>

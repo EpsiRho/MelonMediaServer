@@ -416,30 +416,27 @@ namespace MelonWebApi.Controllers
                 }
             }
 
+            // Nothing of its own: a cover the artwork scan found online.
+            if (!string.IsNullOrEmpty(album.FetchedArtPath))
+            {
+                try
+                {
+                    var bytes = await System.IO.File.ReadAllBytesAsync(Services.SafePath.Combine($"{StateManager.melonPath}/AlbumArts", album.FetchedArtPath));
+                    args.SendEvent("Album fetched artwork sent", 200, Program.mWebApi);
+                    return await Art(bytes, $"image/{Path.GetExtension(album.FetchedArtPath).TrimStart('.')}", size);
+                }
+                catch (Exception)
+                {
+
+                }
+            }
+
             args.SendEvent("Default artwork sent", 200, Program.mWebApi);
             return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
         }
 
-        private static readonly string[] CoverNames = { "cover", "folder", "front", "album", "albumart", "albumartlarge" };
-        private static readonly string[] CoverExtensions = { ".jpg", ".jpeg", ".png", ".webp", ".bmp" };
-
-        /// <summary>The usual cover image in a folder, matched without regard to case; then any lone image there.</summary>
-        internal static string FolderCover(string dir)
-        {
-            try
-            {
-                if (!Directory.Exists(dir)) return null;
-                var images = Directory.EnumerateFiles(dir).Where(f => CoverExtensions.Contains(Path.GetExtension(f).ToLowerInvariant())).ToList();
-                foreach (var name in CoverNames)
-                {
-                    var hit = images.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Equals(name, StringComparison.OrdinalIgnoreCase));
-                    if (hit != null) return hit;
-                }
-                return images.Count == 1 ? images[0] : null;
-            }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
-        }
+        /// <summary>The usual cover image in a folder; see <see cref="ArtImages.FolderCover"/>.</summary>
+        internal static string FolderCover(string dir) => ArtImages.FolderCover(dir);
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-pfp")]
         public async Task<IActionResult> DownloadArtistPfp(string id, int index = -1, int size = 0)
@@ -514,6 +511,68 @@ namespace MelonWebApi.Controllers
                 return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
             }
         }
+        /// <summary>
+        /// An artist's logo, on a transparent background, fitted within size×size when <paramref name="size"/> is set.
+        /// 404 when the artist has no logo, so clients can show the name as text instead.
+        /// </summary>
+        /// <param name="id">The artist's id.</param>
+        /// <param name="index">Which logo, starting at 0; -1 for the artist's chosen one.</param>
+        /// <param name="size">The largest width or height to send, or 0 for the original.</param>
+        [EnableRateLimiting(Program.AnonymousArtRateLimit)]
+        [HttpGet("artist-logo")]
+        public Task<IActionResult> DownloadArtistLogo(string id, int index = -1, int size = 0) =>
+            ArtistArt("artist-logo", "ArtistLogos", id, index, size, a => (a.ArtistLogoPaths, a.ArtistLogoDefault), fallback: false);
+
+        /// <summary>
+        /// An artist's 16:9 background, for TVs and wide screens, fitted within size×size when <paramref name="size"/> is
+        /// set. Melon's default artwork when the artist has none, like the other artist art.
+        /// </summary>
+        /// <param name="id">The artist's id.</param>
+        /// <param name="index">Which background, starting at 0; -1 for the artist's chosen one.</param>
+        /// <param name="size">The largest width or height to send, or 0 for the original.</param>
+        [EnableRateLimiting(Program.AnonymousArtRateLimit)]
+        [HttpGet("artist-landscape")]
+        public Task<IActionResult> DownloadArtistLandscape(string id, int index = -1, int size = 0) =>
+            ArtistArt("artist-landscape", "ArtistLandscapes", id, index, size, a => (a.ArtistLandscapePaths, a.ArtistLandscapeDefault), fallback: true);
+
+        private async Task<IActionResult> ArtistArt(string route, string folder, string id, int index, int size,
+            Func<Artist, (List<string> Paths, int Selected)> pick, bool fallback)
+        {
+            var curId = ((ClaimsIdentity)User.Identity).Claims
+                      .Where(c => c.Type == ClaimTypes.UserData)
+                      .Select(c => c.Value).FirstOrDefault();
+            var args = new WebApiEventArgs($"api/download/{route}", curId, new Dictionary<string, object>()
+            {
+                { "id", id },
+                { "index", index }
+            });
+            var artists = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<Artist>("Artists");
+            var artist = artists.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
+            var (paths, selected) = artist == null ? (null, 0) : pick(artist);
+            if (index == -1) index = selected;
+            if (paths != null && index >= 0 && index < paths.Count)
+            {
+                try
+                {
+                    var name = paths[index];
+                    var bytes = await System.IO.File.ReadAllBytesAsync(Services.SafePath.Combine($"{StateManager.melonPath}/{folder}", name));
+                    args.SendEvent("Artist artwork sent", 200, Program.mWebApi);
+                    return await Art(bytes, $"image/{Path.GetExtension(name).TrimStart('.')}", size);
+                }
+                catch (Exception)
+                {
+
+                }
+            }
+            if (!fallback)
+            {
+                args.SendEvent("No artist artwork", 404, Program.mWebApi);
+                return NotFound();
+            }
+            args.SendEvent("Default artwork sent", 200, Program.mWebApi);
+            return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
+        }
+
         /// <summary>
         /// A user's profile picture, fitted within size×size when <paramref name="size"/> is set.
         /// 404 when they haven't set one, so clients can draw their own placeholder (initials).

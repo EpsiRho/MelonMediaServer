@@ -39,7 +39,7 @@ public record PluginAction(string Key, string Label);
 public record PluginPage(PluginField[] Fields, PluginAction[] Actions);
 /// <param name="Installed">False when settings are saved for a plugin provider that is not currently loaded.</param>
 public record ArtworkProviderInfo(string Id, string Name, string Description, string[] Kinds, bool Enabled, int Priority,
-    bool RequiresApiKey, bool HasApiKey, string? ApiKeyUrl, bool BuiltIn, bool Installed);
+    bool RequiresApiKey, bool HasApiKey, string? ApiKeyUrl, bool BuiltIn, bool Installed, bool AcceptsApiKey = false);
 public record ArtworkStatus(bool FetchAfterScan, bool Running, int Processed, int Total, int Updated, string? LastResult,
     ArtworkProviderInfo[] Providers);
 
@@ -214,8 +214,8 @@ public interface IMelonAdministration
     /// <summary>Saves an API key for a provider. An empty key removes it and disables a provider that needs one.</summary>
     void SetArtworkProviderKey(string id, string apiKey);
     void SetArtworkFetchAfterScan(bool enabled);
-    /// <summary>Starts filling in missing artist artwork in the background. Returns false when a fetch or scan is running.</summary>
-    /// <param name="force">Also retry artists checked recently that had no match.</param>
+    /// <summary>Starts filling in missing artist and album artwork in the background. Returns false when a fetch or scan is running.</summary>
+    /// <param name="force">Also retry artists and albums checked recently that had no match.</param>
     bool FetchArtistArtwork(bool force = false);
     /// <summary>Looks up one artist with one provider without saving anything, to check its setup.</summary>
     Task<string> TestArtworkProvider(string id, string artistName);

@@ -80,7 +80,19 @@
                 <tr>
                     <td><code>/api/download/artist-banner</code></td>
                     <td>GET</td>
-                    <td>Download the banner artwork of an artist.</td>
+                    <td>Download an artist's banner, a thin wide strip.</td>
+                    <td>Admin, User</td>
+                </tr>
+                <tr>
+                    <td><code>/api/download/artist-logo</code></td>
+                    <td>GET</td>
+                    <td>Download an artist's logo. 404 when they have none.</td>
+                    <td>Admin, User</td>
+                </tr>
+                <tr>
+                    <td><code>/api/download/artist-landscape</code></td>
+                    <td>GET</td>
+                    <td>Download an artist's 16:9 background.</td>
                     <td>Admin, User</td>
                 </tr>
                 <tr>
@@ -240,7 +252,9 @@
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
-            <li><strong>200 OK</strong>: Returns the album artwork.</li>
+            <li><strong>200 OK</strong>: Returns the album artwork. In order, Melon sends: an uploaded cover, a
+                picture embedded in the album's tracks, a cover image in the album's folder, a cover the artwork scan
+                found online, then the default artwork.</li>
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
         <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/download/album-art?id=album123"</span> \
@@ -271,7 +285,8 @@
         </code></pre>
         <hr>
         <h3 id="download-artist-banner">Download Artist Banner</h3>
-        <p>This endpoint allows users to download the banner artwork of an artist.</p>
+        <p>Gets an artist's banner: a thin, wide strip, about 1000×185. (Older servers put 16:9 backgrounds here;
+            those now move to <a href="#download-artist-landscape">artist-landscape</a>.)</p>
         <p><strong>Details</strong>:</p>
         <ul>
             <li><strong>Endpoint</strong>: <code>/api/download/artist-banner</code></li>
@@ -290,6 +305,57 @@
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
         <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/download/artist-banner?id=artist123"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;User-JWT&gt;"</span>
+        </code></pre>
+        <hr>
+        <h3 id="download-artist-logo">Download Artist Logo</h3>
+        <p>Gets an artist's logo, on a transparent background. Clients show it in place of the artist's name. Unlike
+            the other art endpoints, this one sends <strong>404</strong> when the artist has no logo, so you can fall
+            back to the name as text. <code>ArtistLogoArtCount</code> on the <a href="/models/Artist.html">artist</a>
+            tells you ahead of time.</p>
+        <p><strong>Details</strong>:</p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/download/artist-logo</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin or User role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
+            <li><strong>index</strong> (int, optional): Which logo. Defaults to the artist&#39;s chosen one.</li>
+            <li><strong>size</strong> (int, optional): Largest width or height to send. Transparency is kept.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Returns the logo, usually a PNG.</li>
+            <li><strong>404 Not Found</strong>: The artist has no logo.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/download/artist-logo?id=artist123&amp;size=512"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;User-JWT&gt;"</span>
+        </code></pre>
+        <hr>
+        <h3 id="download-artist-landscape">Download Artist Landscape</h3>
+        <p>Gets an artist's 16:9 background, made for TVs and wide screens. Sends the default artwork when the
+            artist has none, like the other artist art.</p>
+        <p><strong>Details</strong>:</p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/download/artist-landscape</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin or User role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
+            <li><strong>index</strong> (int, optional): Which background. Defaults to the artist&#39;s chosen one.</li>
+            <li><strong>size</strong> (int, optional): Largest width or height to send.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Returns the background, or the default artwork.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-melon-server.com/api/download/artist-landscape?id=artist123"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;User-JWT&gt;"</span>
         </code></pre>
         <hr>
