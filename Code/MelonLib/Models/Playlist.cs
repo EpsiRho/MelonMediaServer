@@ -3,6 +3,7 @@
     public class Playlist
     {
         public string _id { get; set; }
+        public DateTime DateAdded { get; set; } = DateTime.UtcNow;
         public string Name { get; set; }
         public string Description { get; set; }
         public long TrackCount { get; set; }
@@ -20,7 +21,9 @@
     }
     public class ResponsePlaylist
     {
+        public bool HasArtwork { get; set; }
         public string _id { get; set; }
+        public DateTime DateAdded { get; set; } = DateTime.UtcNow;
         public string Name { get; set; }
         public string Description { get; set; }
         public long TrackCount { get; set; }

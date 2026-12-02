@@ -370,7 +370,8 @@ namespace MelonWebApi.Controllers
                 { "includeRecent", includeRecent }
             });
 
-            if (!DateTime.TryParse(time, out DateTime ts))
+            if (!DateTimeOffset.TryParse(time, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeLocal, out var requested))
             {
                 args.SendEvent("Invalid time", 400, Program.mWebApi);
                 return new ObjectResult("Invalid time") { StatusCode = 400 };
@@ -389,10 +390,12 @@ namespace MelonWebApi.Controllers
 
             // This user's plays from the last `span` days. The user and date filters run in Mongo
             // (indexed on UserId + LogDate); only the time-of-day window is checked here.
+            var ts = requested.UtcDateTime;
             var statFilter = new BsonDocument
             {
                 { "UserId", curId ?? "" },
-                { "LogDate", new BsonDocument("$gte", ts.AddDays(-span)) }
+                { "Type", "Play" },
+                { "LogDate", new BsonDocument { { "$gte", ts.AddDays(-span) }, { "$lte", ts } } }
             };
             var statProjection = new BsonDocument { { "TrackId", 1 }, { "ArtistIds", 1 }, { "Genres", 1 }, { "LogDate", 1 } };
             var stats = StatsCollection.Find(statFilter).Project(statProjection).ToList();

@@ -23,6 +23,7 @@ namespace Melon.Models
     }
     public class ResponseCollection
     {
+        public bool HasArtwork { get; set; }
         public bool StaticMembership { get; set; }
         public string _id { get; set; }
         public string Name { get; set; }

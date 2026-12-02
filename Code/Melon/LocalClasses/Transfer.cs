@@ -157,7 +157,10 @@ namespace Melon.LocalClasses
             return (name + format, contents);
         }
 
-        public static bool ImportPlaylist(string input, string user, bool collection = false)
+        public static bool ImportPlaylist(string input, string user, bool collection = false) =>
+            ImportPlaylistId(input, user, collection) != null;
+
+        public static string? ImportPlaylistId(string input, string user, bool collection = false)
         {
             var NewMelonDB = DbClient.GetDatabase("Melon");
             var TracksCollection = NewMelonDB.GetCollection<Track>("Tracks");
@@ -169,7 +172,7 @@ namespace Melon.LocalClasses
                 ".xml" or ".xspf" => PlaylistFormatConverter.FromXML(input),
                 _ => default
             };
-            if (fileOut.Value == null || fileOut.Value.Count == 0) return false;
+            if (fileOut.Value == null || fileOut.Value.Count == 0) return null;
 
             var paths = fileOut.Value.Select(path => Path.GetFullPath(path, Path.GetDirectoryName(Path.GetFullPath(input))!).Replace('\\', '/')).ToArray();
             var matches = TracksCollection.Find(Builders<Track>.Filter.In(t => t.Path, paths))
@@ -200,7 +203,7 @@ namespace Melon.LocalClasses
                 });
             else PlaylistsCollection.InsertOne(plst);
 
-            return true;
+            return plst._id;
         }
     }
 }

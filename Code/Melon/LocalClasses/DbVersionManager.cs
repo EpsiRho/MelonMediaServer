@@ -21,7 +21,7 @@ namespace Melon.LocalClasses
         public const string AlbumsVersion = "1.0.0";
         public const string TracksVersion = "1.1.0";
         public const string FailedFilesVersion = "1.0.0";
-        public const string PlaylistsVersion = "1.0.0";
+        public const string PlaylistsVersion = "1.1.0";
         public const string CollectionsVersion = "1.0.0";
         public const string QueuesVersion = "1.0.0";
         public const string UsersVersion = "1.0.0";
@@ -168,6 +168,18 @@ namespace Melon.LocalClasses
                 metadataCollection.InsertOne(metadata);
             }
 
+            if (playlistsMetadata == null || playlistsMetadata.Version == "1.0.0")
+            {
+                var playlists = newMelonDB.GetCollection<Playlist>("Playlists");
+                playlists.UpdateMany(Builders<Playlist>.Filter.Exists(p => p.DateAdded, false),
+                    Builders<Playlist>.Update.Set(p => p.DateAdded, DateTime.UtcNow));
+                if (playlistsMetadata != null)
+                {
+                    metadataCollection.UpdateOne(m => m._id == playlistsMetadata._id,
+                        Builders<DbMetadata>.Update.Set(m => m.Version, PlaylistsVersion));
+                    playlistsMetadata.Version = PlaylistsVersion;
+                }
+            }
             if (playlistsMetadata != null)
             {
                 if (playlistsMetadata.Version != PlaylistsVersion)

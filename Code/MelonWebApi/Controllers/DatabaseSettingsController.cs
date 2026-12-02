@@ -101,14 +101,14 @@ namespace YourNamespace.Controllers
             try
             {
                 await using (var stream = new FileStream(tempFilePath, FileMode.CreateNew)) await plstFile.CopyToAsync(stream);
-                return ServerAdministration.Instance.ImportPlaylists(tempFilePath, curId) == 1
-                    ? Ok("Playlist imported successfully.") : BadRequest("File Not Supported.");
+                var id = Transfer.ImportPlaylistId(tempFilePath, curId);
+                return id != null ? Ok(id) : BadRequest("File Not Supported.");
             }
             finally { System.IO.File.Delete(tempFilePath); }
         }
 
         // Get Queue Cleanup Frequency
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Admin,User")]
         [HttpGet("queue-cleanup-frequency")]
         public IActionResult GetQueueCleanupFrequency()
         {

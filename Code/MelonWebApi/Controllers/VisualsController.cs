@@ -30,6 +30,16 @@ namespace MelonWebApi.Controllers
         private static Track? FindTrack(string id) =>
             string.IsNullOrEmpty(id) ? null : Tracks().Find(Builders<Track>.Filter.Eq(x => x._id, id)).FirstOrDefault();
 
+        /// <summary>Deterministic fallback cover for a mix id. The seed carries no library data.</summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("mix-art")]
+        [ResponseCache(Duration = 86400, Location = ResponseCacheLocation.Client)]
+        public IActionResult MixArt(string id)
+        {
+            if (!MongoDB.Bson.ObjectId.TryParse(id, out _)) return BadRequest("Expected a mix id.");
+            return File(Services.MixArtwork.Render(id), "image/png");
+        }
+
         // ── Settings ─────────────────────────────────────────────────────────
 
         /// <summary>Whether visualizations are on, the default format and the limits for requested formats.</summary>

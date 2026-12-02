@@ -380,12 +380,11 @@ namespace MelonWebApi.Controllers
             var pCollection = mongoDatabase.GetCollection<Playlist>("Playlists");
 
             var pFilter = Builders<Playlist>.Filter.Eq(x=>x._id, id);
-            var plstProjection = Builders<Playlist>.Projection.Exclude(x => x.Tracks)
-                                                              .Exclude(x => x.ArtworkPath);
+            var plstProjection = Builders<Playlist>.Projection.Exclude(x => x.Tracks);
             var pDocs = pCollection.Find(pFilter).Project(plstProjection)
                                             .ToList();
 
-            var plst = pDocs.Select(x => BsonSerializer.Deserialize<ResponsePlaylist>(x)).FirstOrDefault();
+            var plst = pDocs.Select(x => MixResult.Read<ResponsePlaylist>(x)).FirstOrDefault();
 
             if (plst != null)
             {
@@ -407,7 +406,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("search")]
-        public ObjectResult SearchPlaylists(int page, int count, string name="", string tag = "")
+        public ObjectResult SearchPlaylists(int page, int count, string name="", string tag = "", bool includeTotal = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -431,19 +430,19 @@ namespace MelonWebApi.Controllers
             var EditorsFilter = Builders<Playlist>.Filter.AnyEq(x => x.Editors, curId);
 
             // Combine filters with OR
-            var combinedFilter = Builders<Playlist>.Filter.Or(ownerFilter, viewersFilter, publicViewingFilter, EditorsFilter);
+            var combinedFilter = Builders<Playlist>.Filter.Or(ownerFilter, viewersFilter, publicViewingFilter, EditorsFilter, Builders<Playlist>.Filter.Eq(x => x.PublicEditing, true));
             combinedFilter = combinedFilter & Builders<Playlist>.Filter.Regex(x=>x.Name, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(name ?? ""), "i"));
             if (!string.IsNullOrWhiteSpace(tag))
                 combinedFilter = combinedFilter & Builders<Playlist>.Filter.Regex("Tags", new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(tag.Trim()) + "$", "i"));
-            var plstProjection = Builders<Playlist>.Projection.Exclude(x => x.Tracks)
-                                                              .Exclude(x => x.ArtworkPath);
+            var plstProjection = Builders<Playlist>.Projection.Exclude(x => x.Tracks);
 
-            playlists.AddRange(PCollection.Find(combinedFilter)
+            if (includeTotal) Response.Headers["X-Total-Count"] = PCollection.CountDocuments(combinedFilter).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            playlists.AddRange(PCollection.Find(combinedFilter).SortBy(x => x._id)
                                           .Project(plstProjection)
                                           .Skip(page * count)
                                           .Limit(count)
                                           .ToList()
-                                          .Select(x => BsonSerializer.Deserialize<ResponsePlaylist>(x)));
+                                          .Select(x => MixResult.Read<ResponsePlaylist>(x)));
 
             args.SendEvent("Playlists sent", 200, Program.mWebApi);
             return new ObjectResult(playlists) { StatusCode = 200 };

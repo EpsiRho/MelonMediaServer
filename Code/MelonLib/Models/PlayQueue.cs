@@ -20,6 +20,7 @@
     }
     public class ResponseQueue
     {
+        public DateTime LastListen { get; set; }
         public string _id { get; set; }
         public int CurPosition { get; set; }
         public string Name { get; set; }

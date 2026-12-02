@@ -21,6 +21,7 @@
       <h1 id="search-controller-documentation">
         Search Controller Documentation
       </h1>
+      <p>For track, album, and artist searches, use <code>sort=RatingAsc</code> or <code>RatingDesc</code> to order by the signed-in listener’s rating. Unrated items count as zero. With <code>includeTotal=true</code>, the <code>X-Total-Count</code> response header gives the number of matches before paging. The JSON body is still an array.</p>
       <p>
         The <code>SearchController</code> handles searching for tracks, albums,
         and artists based on various filters and sorting criteria. See the

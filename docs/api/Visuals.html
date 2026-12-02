@@ -21,6 +21,7 @@
     <div id="sidebar-placeholder"></div>
     <div class="content">
         <h1 id="visualscontroller-documentation">VisualsController Documentation</h1>
+      <p><code>GET /api/visuals/mix-art?id=…</code> returns a deterministic 256 × 256 PNG fallback cover for a MongoDB ObjectId. Clients can request this when a mix summary reports <code>HasArtwork=false</code>.</p>
         <p>The <code>VisualsController</code> gives clients pre-computed data for driving visualizations, so they don't
             have to analyse audio live. That saves a lot of battery on phones and watches. It serves:</p>
         <ul>

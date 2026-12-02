@@ -174,11 +174,11 @@
       <ul>
         <li><strong>Endpoint</strong>: <code>/api/stats/summary</code></li>
         <li><strong>Method</strong>: <code>GET</code></li>
-        <li><strong>Authorization</strong>: JWT (Roles: Admin)</li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User)</li>
       </ul>
       <p><strong>Parameters</strong>:</p>
       <ul>
-        <li><strong>userId</strong> (string, optional): Limit the summary to one user. Leave empty for everyone.</li>
+        <li><strong>userId</strong> (string, optional): Limit the summary to one user. A user can request only their own summary. For an administrator, an empty value includes everyone.</li>
         <li><strong>days</strong> (int, optional): How many days back to look. Defaults to 7.</li>
       </ul>
       <p><strong>Responses</strong>:</p>
