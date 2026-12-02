@@ -229,6 +229,80 @@ namespace MelonWebApi.Controllers
         }
 
         /// <summary>
+        /// Deletes one of an artist's logos.
+        /// </summary>
+        /// <param name="id">The unique identifier of the artist.</param>
+        /// <param name="pos">The position of the logo to delete, starting at 0.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        /// <response code="200">If the logo is deleted.</response>
+        /// <response code="400">If there is no logo at that position.</response>
+        /// <response code="404">If the artist is not found.</response>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("artist-logo")]
+        public ObjectResult DeleteArtistLogo([Required(ErrorMessage = "Artist ID is required")] string id,
+                                             [Required(ErrorMessage = "Position is required")] [Range(0, int.MaxValue, ErrorMessage = "Position must be positive")] int pos) =>
+            RemoveArtistArt("artist-logo", "ArtistLogos", id, pos, a => a.ArtistLogoPaths, a => a.ArtistLogoArtCount, a => a.ArtistLogoDefault, "Artist logo removed");
+
+        /// <summary>
+        /// Deletes one of an artist's 16:9 backgrounds.
+        /// </summary>
+        /// <param name="id">The unique identifier of the artist.</param>
+        /// <param name="pos">The position of the background to delete, starting at 0.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        /// <response code="200">If the background is deleted.</response>
+        /// <response code="400">If there is no background at that position.</response>
+        /// <response code="404">If the artist is not found.</response>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("artist-landscape")]
+        public ObjectResult DeleteArtistLandscape([Required(ErrorMessage = "Artist ID is required")] string id,
+                                                  [Required(ErrorMessage = "Position is required")] [Range(0, int.MaxValue, ErrorMessage = "Position must be positive")] int pos) =>
+            RemoveArtistArt("artist-landscape", "ArtistLandscapes", id, pos, a => a.ArtistLandscapePaths, a => a.ArtistLandscapeArtCount, a => a.ArtistLandscapeDefault, "Artist background removed");
+
+        private ObjectResult RemoveArtistArt(string route, string folder, string id, int pos,
+            System.Linq.Expressions.Expression<Func<Artist, List<string>>> paths, System.Linq.Expressions.Expression<Func<Artist, int>> count,
+            System.Linq.Expressions.Expression<Func<Artist, int>> selected, string done)
+        {
+            var curId = ((ClaimsIdentity)User.Identity).Claims
+                      .Where(c => c.Type == ClaimTypes.UserData)
+                      .Select(c => c.Value).FirstOrDefault();
+            var args = new WebApiEventArgs($"api/art/delete/{route}", curId, new Dictionary<string, object>()
+                {
+                    { "id", id },
+                    { "pos", pos }
+                });
+            var artists = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<Artist>("Artists");
+            var artist = artists.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
+            if (artist == null)
+            {
+                args.SendEvent("Artist not found", 404, Program.mWebApi);
+                return new ObjectResult("Artist not found") { StatusCode = 404 };
+            }
+            var list = paths.Compile()(artist) ?? new List<string>();
+            if (pos >= list.Count)
+            {
+                args.SendEvent("Invalid position", 400, Program.mWebApi);
+                return new ObjectResult("Invalid position") { StatusCode = 400 };
+            }
+            var name = list[pos];
+            list.RemoveAt(pos);
+            // The chosen one keeps pointing at the same image; deleting it falls back to the first.
+            int chosen = selected.Compile()(artist);
+            chosen = chosen == pos ? 0 : chosen > pos ? chosen - 1 : chosen;
+            artists.UpdateOne(Builders<Artist>.Filter.Eq(x => x._id, id), Builders<Artist>.Update
+                .Set(paths, list).Set(count, list.Count).Set(selected, Math.Clamp(chosen, 0, Math.Max(0, list.Count - 1))));
+            try { System.IO.File.Delete(Services.SafePath.Combine(Path.Combine(StateManager.melonPath, folder), name)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            args.SendEvent(done, 200, Program.mWebApi);
+            return new ObjectResult(done) { StatusCode = 200 };
+        }
+
+        /// <summary>
         /// Deletes the artwork associated with a specific playlist.
         /// </summary>
         /// <param name="id">The unique identifier of the playlist.</param>

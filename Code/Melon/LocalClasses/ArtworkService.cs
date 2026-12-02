@@ -14,9 +14,11 @@ internal sealed class ArtworkConfig
     public Dictionary<string, bool> Enabled { get; set; } = [];
     /// <summary>JSON object of provider id → API key, encrypted at rest. Never empty: Storage cannot decrypt "".</summary>
     public string Keys { get; set; } = "{}";
+    /// <summary>Set once banners fetched as 16:9 backgrounds have moved to the landscape slot.</summary>
+    public bool BannersSplit { get; set; }
 }
 
-/// <summary>Registry of artwork providers and the background job that fills in missing artist artwork.</summary>
+/// <summary>Registry of artwork providers and the background job that fills in missing artist and album artwork.</summary>
 public sealed class ArtworkService : IArtworkProviderRegistry
 {
     public static ArtworkService Instance { get; } = new();
@@ -44,8 +46,8 @@ public sealed class ArtworkService : IArtworkProviderRegistry
 
     private ArtworkService()
     {
-        // Registration order is the default priority: fanart.tv wins once it has a key, Deezer works out of the box.
-        foreach (var provider in new IArtworkProvider[] { new FanartTvProvider(), new DeezerProvider() })
+        // Registration order is the default priority: fanart.tv wins once it has a key; TheAudioDB and Deezer work out of the box.
+        foreach (var provider in new IArtworkProvider[] { new FanartTvProvider(), new TheAudioDbProvider(), new DeezerProvider() })
         {
             Register(provider);
             builtIn.Add(provider.Id);
@@ -79,7 +81,7 @@ public sealed class ArtworkService : IArtworkProviderRegistry
         Storage.SaveConfigFile(ConfigFile, new ArtworkConfig
         {
             FetchAfterScan = config.FetchAfterScan, Order = [.. config.Order],
-            Enabled = new(config.Enabled), Keys = config.Keys
+            Enabled = new(config.Enabled), Keys = config.Keys, BannersSplit = config.BannersSplit
         }, ["Keys"]);
     }
 
@@ -146,10 +148,10 @@ public sealed class ArtworkService : IArtworkProviderRegistry
                 var provider = providers.Find(p => p.Id == id);
                 if (provider == null)
                     return new ArtworkProviderInfo(id, id, "Provided by a plugin that is not loaded.", [],
-                        config.Enabled.GetValueOrDefault(id), index, false, HasKey(id), null, false, false);
+                        config.Enabled.GetValueOrDefault(id), index, false, HasKey(id), null, false, false, HasKey(id));
                 return new ArtworkProviderInfo(provider.Id, provider.Name, provider.Description,
                     provider.Kinds.Select(k => k.ToString()).ToArray(), IsEnabled(provider), index, provider.RequiresApiKey,
-                    HasKey(id), provider.ApiKeyUrl, builtIn.Contains(id), true);
+                    HasKey(id), provider.ApiKeyUrl, builtIn.Contains(id), true, provider.AcceptsApiKey || provider.RequiresApiKey);
             }).ToArray();
             return new(config.FetchAfterScan, !fetchTask.IsCompleted, processed, total, updated, lastResult, rows);
         }
@@ -179,6 +181,7 @@ public sealed class ArtworkService : IArtworkProviderRegistry
         apiKey = (apiKey ?? "").Trim();
         Change(() =>
         {
+            // Without its key a provider goes back to its default: off if it needs one, on if it works without.
             if (apiKey.Length == 0) { keys.Remove(id); config.Enabled.Remove(id); }
             else { keys[id] = apiKey; config.Enabled[id] = true; } // Entering a key is the admin opting in.
         }, "Artwork provider key changed.");
@@ -238,7 +241,7 @@ public sealed class ArtworkService : IArtworkProviderRegistry
 
     public bool IsFetching { get { lock (gate) return !fetchTask.IsCompleted; } }
 
-    /// <summary>Starts a background fetch. Never runs alongside a library scan, which rewrites artist documents.</summary>
+    /// <summary>Starts a background fetch. Never runs alongside a library scan, which rewrites artist and album documents.</summary>
     public bool StartFetch(bool force)
     {
         var active = Active();
@@ -257,7 +260,7 @@ public sealed class ArtworkService : IArtworkProviderRegistry
         return true;
     }
 
-    /// <summary>Stops a running fetch and waits for its current artist to finish.</summary>
+    /// <summary>Stops a running fetch and waits for its current artist or album to finish.</summary>
     public void CancelAndWait()
     {
         Task running;
@@ -282,38 +285,56 @@ public sealed class ArtworkService : IArtworkProviderRegistry
         Publish(result);
     }
 
+    /// <summary>Where one kind of artist art lives on the artist document and on disk.</summary>
+    private sealed record Slot(ArtworkKind Kind, Expression<Func<Artist, int>> Count, Expression<Func<Artist, List<string>>> Paths,
+        Expression<Func<Artist, int>> Selected, string Folder);
+
+    private static readonly Slot[] ArtistSlots =
+    [
+        new(ArtworkKind.ArtistPicture, a => a.ArtistPfpArtCount, a => a.ArtistPfpPaths, a => a.ArtistPfpDefault, "ArtistPfps"),
+        new(ArtworkKind.ArtistLogo, a => a.ArtistLogoArtCount, a => a.ArtistLogoPaths, a => a.ArtistLogoDefault, "ArtistLogos"),
+        new(ArtworkKind.ArtistBanner, a => a.ArtistBannerArtCount, a => a.ArtistBannerPaths, a => a.ArtistBannerArtDefault, "ArtistBanners"),
+        new(ArtworkKind.ArtistLandscape, a => a.ArtistLandscapeArtCount, a => a.ArtistLandscapePaths, a => a.ArtistLandscapeDefault, "ArtistLandscapes"),
+    ];
+
+    /// <summary>No art of this kind yet. Documents from before a kind existed have no count at all.</summary>
+    private static FilterDefinition<Artist> Empty(Slot slot) =>
+        Builders<Artist>.Filter.Eq(slot.Count, 0) | Builders<Artist>.Filter.Exists(new ExpressionFieldDefinition<Artist, int>(slot.Count), false);
+
     private async Task<string> FetchAll((IArtworkProvider Provider, ArtworkProviderContext Context)[] active, bool force, CancellationToken token)
     {
         var database = StateManager.DbClient.GetDatabase("Melon");
         var artists = database.GetCollection<Artist>("Artists");
         var albums = database.GetCollection<Album>("Albums");
+        var tracks = database.GetCollection<Track>("Tracks");
+        SplitBanners(artists);
+
         var kinds = active.SelectMany(a => a.Provider.Kinds).ToHashSet();
-        var f = Builders<Artist>.Filter;
-        var missing = new List<FilterDefinition<Artist>>();
-        if (kinds.Contains(ArtworkKind.ArtistPicture)) missing.Add(f.Eq(a => a.ArtistPfpArtCount, 0));
-        if (kinds.Contains(ArtworkKind.ArtistBanner)) missing.Add(f.Eq(a => a.ArtistBannerArtCount, 0));
-        if (missing.Count == 0) return "The enabled providers cannot supply artist artwork.";
-        var filter = f.Or(missing);
-        if (!force) filter &= f.Or(f.Eq(a => a.ArtworkCheckedUtc, null), f.Lt(a => a.ArtworkCheckedUtc, DateTime.UtcNow - RetryAfter));
-        var projection = Builders<Artist>.Projection.Include(a => a._id).Include(a => a.Name).Include(a => a.ArtistPfpArtCount)
-            .Include(a => a.ArtistBannerArtCount).Include(a => a.MusicBrainzArtistId);
-        var queue = artists.Find(filter).Project<Artist>(projection).ToList();
-        lock (gate) total = queue.Count;
-        bool needsMbid = active.Any(a => a.Provider.RequiresMusicBrainzId);
+        var slots = ArtistSlots.Where(s => kinds.Contains(s.Kind)).ToArray();
+        var artistQueue = slots.Length == 0 ? [] : FindArtists(artists, slots, force);
+        var albumQueue = kinds.Contains(ArtworkKind.AlbumCover) ? FindAlbums(albums, force) : [];
+        lock (gate) total = artistQueue.Count + albumQueue.Count;
+        if (total == 0) return slots.Length == 0 && !kinds.Contains(ArtworkKind.AlbumCover)
+            ? "The enabled providers cannot supply artwork." : "No artists or albums need artwork.";
+
         var rejected = new HashSet<string>();
         var notes = new List<string>();
+        int artistsUpdated = 0, albumsUpdated = 0;
+        var checkedKinds = slots.Select(s => s.Kind.ToString()).ToList();
+        var f = Builders<Artist>.Filter;
 
-        foreach (var artist in queue)
+        foreach (var artist in artistQueue)
         {
             token.ThrowIfCancellationRequested();
-            var needed = new HashSet<ArtworkKind>();
-            if (artist.ArtistPfpArtCount == 0) needed.Add(ArtworkKind.ArtistPicture);
-            if (artist.ArtistBannerArtCount == 0) needed.Add(ArtworkKind.ArtistBanner);
-            needed.IntersectWith(kinds);
-            var albumNames = albums.Find(Builders<Album>.Filter.ElemMatch(a => a.AlbumArtists, l => l.Name == artist.Name))
-                .Project(a => a.Name).Limit(25).ToList();
-            var mbid = artist.MusicBrainzArtistId;
-            if (needsMbid && mbid == null)
+            var needed = slots.Where(s => s.Count.Compile()(artist) == 0).Select(s => s.Kind).ToHashSet();
+            var library = albums.Find(Builders<Album>.Filter.ElemMatch(a => a.AlbumArtists, l => l.Name == artist.Name))
+                .Project(a => new { a.Name, a.AlbumArtists, a.MusicBrainzArtistIds }).Limit(50).ToList();
+            var albumNames = library.Select(a => a.Name).Distinct().Take(25).ToList();
+            // An ID from the tags beats one looked up by name: only albums where this artist is the sole album artist count.
+            var tagged = library.Where(a => a.AlbumArtists?.Count == 1 && a.MusicBrainzArtistIds?.Count == 1)
+                .Select(a => a.MusicBrainzArtistIds![0]).GroupBy(id => id).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+            var mbid = tagged ?? artist.MusicBrainzArtistId;
+            if (mbid == null)
             {
                 try { mbid = await MusicBrainz.FindArtistIdAsync(Http, artist.Name, albumNames, token) ?? ""; }
                 catch (HttpRequestException ex) { Serilog.Log.Warning(ex, "MusicBrainz lookup failed for {Artist}", artist.Name); }
@@ -325,64 +346,174 @@ public sealed class ArtworkService : IArtworkProviderRegistry
                 if (needed.Count == 0) break;
                 if (rejected.Contains(provider.Id) || !needed.Overlaps(provider.Kinds)) continue;
                 if (provider.RequiresMusicBrainzId && query.MusicBrainzArtistId == null) continue;
-                IReadOnlyList<ArtworkCandidate> found;
-                try { found = await provider.FindArtistArtworkAsync(query, context, token); }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                catch (UnauthorizedAccessException)
-                {
-                    rejected.Add(provider.Id);
-                    notes.Add($"{provider.Name} rejected its API key.");
-                    continue;
-                }
-                catch (Exception ex)
-                {
-                    Serilog.Log.Warning(ex, "Artwork provider {Provider} failed for {Artist}", provider.Id, artist.Name);
-                    continue;
-                }
+                var found = await Ask(provider, () => provider.FindArtistArtworkAsync(query, context, token), artist.Name, rejected, notes, token);
                 foreach (var kind in needed.ToArray())
                     foreach (var candidate in found.Where(c => c.Kind == kind))
-                        if (await TrySave(artists, artist._id, candidate, token)) { needed.Remove(kind); changed = true; break; }
+                        if (await TrySaveArtist(artists, artist._id, ArtistSlots.First(s => s.Kind == kind), candidate, token))
+                        { needed.Remove(kind); changed = true; break; }
             }
             artists.UpdateOne(f.Eq(a => a._id, artist._id), Builders<Artist>.Update
-                .Set(a => a.ArtworkCheckedUtc, DateTime.UtcNow).Set(a => a.MusicBrainzArtistId, mbid), cancellationToken: CancellationToken.None);
-            lock (gate) { processed++; if (changed) updated++; } // Progress is read through GetStatus; no message per artist.
+                .Set(a => a.ArtworkCheckedUtc, DateTime.UtcNow).Set(a => a.ArtworkCheckedKinds, checkedKinds)
+                .Set(a => a.MusicBrainzArtistId, mbid), cancellationToken: CancellationToken.None);
+            if (changed) artistsUpdated++;
+            lock (gate) { processed++; if (changed) updated++; } // Progress is read through GetStatus; no message per item.
         }
-        var summary = total == 0 ? "No artists need artwork." : $"Artwork added for {updated:N0} of {total:N0} artists.";
-        return string.Join(" ", notes.Prepend(summary));
+
+        var albumProviders = active.Where(a => a.Provider.Kinds.Contains(ArtworkKind.AlbumCover)).ToArray();
+        foreach (var album in albumQueue)
+        {
+            token.ThrowIfCancellationRequested();
+            bool changed = false;
+            var update = Builders<Album>.Update.Set(a => a.ArtworkCheckedUtc, DateTime.UtcNow);
+            if (!HasOwnCover(tracks, album))
+            {
+                var names = (album.AlbumArtists ?? []).Select(a => a.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+                var artistId = album.MusicBrainzArtistIds?.FirstOrDefault();
+                if (artistId == null && names.Count > 0)
+                    artistId = artists.Find(f.Eq(a => a.Name, names[0])).Project(a => a.MusicBrainzArtistId).FirstOrDefault() is { Length: > 0 } known ? known : null;
+                var group = album.MusicBrainzReleaseGroupId;
+                if (group == null && names.Count > 0 && albumProviders.Any(a => a.Provider.RequiresMusicBrainzId && !rejected.Contains(a.Provider.Id)))
+                {
+                    try
+                    {
+                        group = await MusicBrainz.FindReleaseGroupIdAsync(Http, album.Name, names[0], artistId, token) ?? "";
+                        update = update.Set(a => a.MusicBrainzReleaseGroupId, group);
+                    }
+                    catch (HttpRequestException ex) { Serilog.Log.Warning(ex, "MusicBrainz lookup failed for {Album}", album.Name); }
+                }
+                var query = new AlbumArtworkQuery(album.Name, names, string.IsNullOrEmpty(group) ? null : group, album.MusicBrainzReleaseId,
+                    artistId, album.ReleaseDate.Year > 1 ? album.ReleaseDate.Year : null);
+                foreach (var (provider, context) in albumProviders)
+                {
+                    if (changed) break;
+                    if (rejected.Contains(provider.Id) || (provider.RequiresMusicBrainzId && query.MusicBrainzReleaseGroupId == null)) continue;
+                    var found = await Ask(provider, () => provider.FindAlbumArtworkAsync(query, context, token), album.Name, rejected, notes, token);
+                    foreach (var candidate in found.Where(c => c.Kind == ArtworkKind.AlbumCover))
+                        if (await TrySaveAlbum(albums, album._id, candidate, token)) { changed = true; break; }
+                }
+            }
+            albums.UpdateOne(Builders<Album>.Filter.Eq(a => a._id, album._id), update, cancellationToken: CancellationToken.None);
+            if (changed) albumsUpdated++;
+            lock (gate) { processed++; if (changed) updated++; }
+        }
+
+        var summary = new List<string>();
+        if (artistQueue.Count > 0) summary.Add($"{artistsUpdated:N0} of {artistQueue.Count:N0} artists");
+        if (albumQueue.Count > 0) summary.Add($"{albumsUpdated:N0} of {albumQueue.Count:N0} albums");
+        return string.Join(" ", notes.Prepend($"Artwork added for {string.Join(" and ", summary)}."));
+    }
+
+    /// <summary>Artists missing a kind of art the providers can supply, and not asked about it recently.</summary>
+    private static List<Artist> FindArtists(IMongoCollection<Artist> artists, Slot[] slots, bool force)
+    {
+        var f = Builders<Artist>.Filter;
+        var due = f.Eq(a => a.ArtworkCheckedUtc, null) | f.Lt(a => a.ArtworkCheckedUtc, DateTime.UtcNow - RetryAfter);
+        var filter = f.Or(slots.Select(slot => force ? Empty(slot)
+            // A kind added since the last check is looked for now, not after the retry delay.
+            : Empty(slot) & (due | f.Not(f.AnyEq(a => a.ArtworkCheckedKinds, slot.Kind.ToString())))));
+        var projection = Builders<Artist>.Projection.Include(a => a._id).Include(a => a.Name).Include(a => a.MusicBrainzArtistId)
+            .Include(a => a.ArtistPfpArtCount).Include(a => a.ArtistBannerArtCount).Include(a => a.ArtistLogoArtCount).Include(a => a.ArtistLandscapeArtCount);
+        return artists.Find(filter).Project<Artist>(projection).ToList();
+    }
+
+    /// <summary>Albums with no uploaded or fetched cover, not asked about recently. Covers in their files are checked one by one.</summary>
+    private static List<Album> FindAlbums(IMongoCollection<Album> albums, bool force)
+    {
+        var f = Builders<Album>.Filter;
+        var filter = (f.Eq(a => a.AlbumArtCount, 0) | f.Exists(a => a.AlbumArtCount, false)) & f.Eq(a => a.FetchedArtPath, null);
+        if (!force) filter &= f.Eq(a => a.ArtworkCheckedUtc, null) | f.Lt(a => a.ArtworkCheckedUtc, DateTime.UtcNow - RetryAfter);
+        var projection = Builders<Album>.Projection.Include(a => a._id).Include(a => a.Name).Include(a => a.AlbumArtists)
+            .Include(a => a.ReleaseDate).Include(a => a.MusicBrainzReleaseGroupId).Include(a => a.MusicBrainzReleaseId).Include(a => a.MusicBrainzArtistIds);
+        return albums.Find(filter).Project<Album>(projection).ToList();
+    }
+
+    /// <summary>Whether the album already shows a cover: one embedded in a track, or an image in its folder.</summary>
+    private static bool HasOwnCover(IMongoCollection<Track> tracks, Album album)
+    {
+        var mine = tracks.Find(Builders<Track>.Filter.Eq("Album._id", album._id))
+            .Project(Builders<Track>.Projection.Include(t => t.Path).Include(t => t.TrackArtCount)).ToList()
+            .Select(d => (Path: d.GetValue("Path", "").AsString, Art: d.GetValue("TrackArtCount", 0).ToInt32())).ToList();
+        if (mine.Count == 0 || mine.Any(t => t.Art > 0)) return true; // No tracks: nothing would show the cover anyway.
+        return mine.Select(t => Path.GetDirectoryName(t.Path)).Distinct().Any(dir => ArtImages.FolderCover(dir) != null);
+    }
+
+    /// <summary>Calls a provider, turning a rejected key into a note (and no more calls to it this run) and other failures into a log line.</summary>
+    private static async Task<IReadOnlyList<ArtworkCandidate>> Ask(IArtworkProvider provider, Func<Task<IReadOnlyList<ArtworkCandidate>>> call,
+        string subject, HashSet<string> rejected, List<string> notes, CancellationToken token)
+    {
+        try { return await call(); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (UnauthorizedAccessException)
+        {
+            if (rejected.Add(provider.Id)) notes.Add($"{provider.Name} rejected its API key.");
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Artwork provider {Provider} failed for {Subject}", provider.Id, subject);
+        }
+        return [];
+    }
+
+    /// <summary>Whether an image's shape fits the kind it was offered as, so a square photo never lands in the banner slot.</summary>
+    private static bool Fits(ArtworkKind kind, (int Width, int Height)? size)
+    {
+        if (size is not { Width: > 0, Height: > 0 } s) return kind is ArtworkKind.ArtistPicture or ArtworkKind.ArtistLogo;
+        double ratio = (double)s.Width / s.Height;
+        return kind switch
+        {
+            ArtworkKind.ArtistBanner => ratio >= 3,
+            ArtworkKind.ArtistLandscape => ratio is >= 1.3 and <= 2.4,
+            ArtworkKind.AlbumCover => ratio is >= 0.8 and <= 1.25 && Math.Min(s.Width, s.Height) >= 300,
+            ArtworkKind.ArtistLogo => ratio >= 0.8,
+            _ => Math.Min(s.Width, s.Height) >= 200,
+        };
     }
 
     /// <summary>Downloads one candidate and attaches it, only if the artist still has no art of that kind.</summary>
-    private static async Task<bool> TrySave(IMongoCollection<Artist> artists, string id, ArtworkCandidate candidate, CancellationToken token)
+    private static async Task<bool> TrySaveArtist(IMongoCollection<Artist> artists, string id, Slot slot, ArtworkCandidate candidate, CancellationToken token)
     {
-        if (candidate.Url.Scheme != Uri.UriSchemeHttps) return false;
-        var image = await Download(candidate.Url, token);
+        var image = await Download(candidate, token);
         if (image == null) return false;
-        bool picture = candidate.Kind == ArtworkKind.ArtistPicture;
-        Expression<Func<Artist, int>> count = picture ? a => a.ArtistPfpArtCount : a => a.ArtistBannerArtCount;
-        Expression<Func<Artist, List<string>>> paths = picture ? a => a.ArtistPfpPaths : a => a.ArtistBannerPaths;
-        Expression<Func<Artist, int>> selected = picture ? a => a.ArtistPfpDefault : a => a.ArtistBannerArtDefault;
-        var folder = Path.Combine(StateManager.melonPath, picture ? "ArtistPfps" : "ArtistBanners");
+        var folder = Path.Combine(StateManager.melonPath, slot.Folder);
         var name = $"{id}-0.{image.Value.Extension}";
         // Claim slot 0 atomically so an upload that lands meanwhile is never overwritten.
         var f = Builders<Artist>.Filter;
-        var claimed = artists.UpdateOne(f.Eq(a => a._id, id) & f.Eq(count, 0), Builders<Artist>.Update.Set(count, 1));
+        var claimed = artists.UpdateOne(f.Eq(a => a._id, id) & Empty(slot), Builders<Artist>.Update.Set(slot.Count, 1));
         if (claimed.ModifiedCount == 0) return false;
         try
         {
             Directory.CreateDirectory(folder);
             await File.WriteAllBytesAsync(Path.Combine(folder, name), image.Value.Bytes, CancellationToken.None);
-            artists.UpdateOne(f.Eq(a => a._id, id), Builders<Artist>.Update.Set(paths, [name]).Set(selected, 0));
+            artists.UpdateOne(f.Eq(a => a._id, id), Builders<Artist>.Update.Set(slot.Paths, [name]).Set(slot.Selected, 0));
             return true;
         }
         catch
         {
-            artists.UpdateOne(f.Eq(a => a._id, id) & f.Eq(count, 1), Builders<Artist>.Update.Set(count, 0));
+            artists.UpdateOne(f.Eq(a => a._id, id) & f.Eq(slot.Count, 1), Builders<Artist>.Update.Set(slot.Count, 0));
             throw;
         }
     }
 
-    private static async Task<(byte[] Bytes, string Extension)?> Download(Uri url, CancellationToken token)
+    /// <summary>Downloads one cover and attaches it as the album's fetched cover, only if it still has none.</summary>
+    private static async Task<bool> TrySaveAlbum(IMongoCollection<Album> albums, string id, ArtworkCandidate candidate, CancellationToken token)
     {
+        var image = await Download(candidate, token);
+        if (image == null) return false;
+        var name = $"{id}-fetched.{image.Value.Extension}";
+        var folder = Path.Combine(StateManager.melonPath, "AlbumArts");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, name), image.Value.Bytes, CancellationToken.None);
+        var f = Builders<Album>.Filter;
+        var saved = albums.UpdateOne(f.Eq(a => a._id, id) & f.Eq(a => a.FetchedArtPath, null), Builders<Album>.Update.Set(a => a.FetchedArtPath, name));
+        if (saved.ModifiedCount > 0) return true;
+        File.Delete(Path.Combine(folder, name));
+        return false;
+    }
+
+    private static async Task<(byte[] Bytes, string Extension)?> Download(ArtworkCandidate candidate, CancellationToken token)
+    {
+        var url = candidate.Url;
+        if (url.Scheme != Uri.UriSchemeHttps) return null;
         try
         {
             using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
@@ -405,7 +536,8 @@ public sealed class ArtworkService : IArtworkProviderRegistry
                 [0x52, 0x49, 0x46, 0x46, _, _, _, _, 0x57, 0x45, 0x42, 0x50, ..] => "webp",
                 _ => null
             };
-            return extension == null ? null : (bytes, extension);
+            if (extension == null || !Fits(candidate.Kind, ArtImages.Size(bytes))) return null;
+            return (bytes, extension);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !token.IsCancellationRequested)
         {
@@ -413,6 +545,56 @@ public sealed class ArtworkService : IArtworkProviderRegistry
             return null;
         }
     }
+
+    /// <summary>
+    /// "Banner" used to hold fanart.tv's 16:9 backgrounds; it now means the thin strip, and 16:9 art has its own
+    /// landscape slot. Once, move every banner shaped like a background over, uploaded or fetched, unless the artist
+    /// already has landscape art.
+    /// </summary>
+    private void SplitBanners(IMongoCollection<Artist> artists)
+    {
+        lock (gate) if (config.BannersSplit) return;
+        var f = Builders<Artist>.Filter;
+        var from = Path.Combine(StateManager.melonPath, "ArtistBanners");
+        var to = Path.Combine(StateManager.melonPath, "ArtistLandscapes");
+        int moved = 0;
+        var withBanners = artists.Find(f.Gt(a => a.ArtistBannerArtCount, 0) & (f.Eq(a => a.ArtistLandscapeArtCount, 0) | f.Exists(a => a.ArtistLandscapeArtCount, false)))
+            .Project<Artist>(Builders<Artist>.Projection.Include(a => a._id).Include(a => a.ArtistBannerPaths).Include(a => a.ArtistBannerArtDefault)).ToList();
+        foreach (var artist in withBanners)
+        {
+            var paths = artist.ArtistBannerPaths ?? [];
+            var wide = paths.Where(name =>
+            {
+                try
+                {
+                    var file = InFolder(from, name);
+                    if (!File.Exists(file)) return false;
+                    using var stream = File.OpenRead(file);
+                    var head = new byte[64 * 1024];
+                    int n = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+                    return ArtImages.Size(head.AsSpan(0, n)) is { Width: > 0, Height: > 0 } s && (double)s.Width / s.Height < 3;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+            }).ToList();
+            if (wide.Count == 0) continue;
+            Directory.CreateDirectory(to);
+            foreach (var name in wide) File.Move(InFolder(from, name), InFolder(to, name), overwrite: true);
+            var kept = paths.Except(wide).ToList();
+            var selected = artist.ArtistBannerArtDefault < paths.Count ? paths[artist.ArtistBannerArtDefault] : null;
+            artists.UpdateOne(f.Eq(a => a._id, artist._id), Builders<Artist>.Update
+                .Set(a => a.ArtistLandscapePaths, wide).Set(a => a.ArtistLandscapeArtCount, wide.Count)
+                .Set(a => a.ArtistLandscapeDefault, selected != null && wide.Contains(selected) ? wide.IndexOf(selected) : 0)
+                .Set(a => a.ArtistBannerPaths, kept).Set(a => a.ArtistBannerArtCount, kept.Count)
+                .Set(a => a.ArtistBannerArtDefault, selected != null && kept.Contains(selected) ? kept.IndexOf(selected) : 0));
+            moved++;
+        }
+        if (moved > 0) Serilog.Log.Information("Moved 16:9 banners for {Count} artists to landscape art", moved);
+        lock (gate) { config.BannersSplit = true; Save(); }
+    }
+
+    /// <summary>A stored file name inside its art folder; never a path that climbs out of it.</summary>
+    private static string InFolder(string folder, string name) =>
+        name.Length > 0 && Path.GetFileName(name) == name && name != ".." ? Path.Combine(folder, name) : throw new ArgumentException("Bad artwork file name.");
 
     /// <summary>Asks one provider about one artist without saving anything.</summary>
     public async Task<string> TestAsync(string id, string artistName)
@@ -438,8 +620,16 @@ public sealed class ArtworkService : IArtworkProviderRegistry
             }
             var found = await provider.FindArtistArtworkAsync(new ArtworkQuery(artistName.Trim(), mbid, []), context, timeout.Token);
             if (found.Count == 0) return $"{provider.Name} is working but has no artwork for \"{artistName.Trim()}\".";
-            var kinds = found.Select(c => c.Kind).Distinct().Select(k => k == ArtworkKind.ArtistPicture ? "a picture" : "a banner");
-            return $"{provider.Name} is working: found {string.Join(" and ", kinds)} for \"{artistName.Trim()}\".";
+            var kinds = found.Select(c => c.Kind).Distinct().Select(k => k switch
+            {
+                ArtworkKind.ArtistPicture => "a picture",
+                ArtworkKind.ArtistLogo => "a logo",
+                ArtworkKind.ArtistBanner => "a banner",
+                ArtworkKind.ArtistLandscape => "a background",
+                _ => "an album cover"
+            }).ToList();
+            var list = kinds.Count == 1 ? kinds[0] : string.Join(", ", kinds.SkipLast(1)) + " and " + kinds[^1];
+            return $"{provider.Name} is working: found {list} for \"{artistName.Trim()}\".";
         }
         catch (UnauthorizedAccessException) { throw new ArgumentException($"{provider.Name} rejected the API key."); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)

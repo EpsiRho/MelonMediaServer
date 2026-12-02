@@ -58,6 +58,18 @@
                     <td>Admin</td>
                 </tr>
                 <tr>
+                    <td><code>/api/art/delete/artist-logo</code></td>
+                    <td>POST</td>
+                    <td>Remove an artist's logo.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/art/delete/artist-landscape</code></td>
+                    <td>POST</td>
+                    <td>Remove an artist's 16:9 background.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
                     <td><code>/api/art/delete/playlist-art</code></td>
                     <td>POST</td>
                     <td>Deletes the artwork associated with a specific playlist.</td>
@@ -159,6 +171,60 @@
         <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/art/delete/artist-banner" \
              -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
         </span>     -<span class="ruby">d <span class="hljs-string">"id=artist456&amp;pos=1"</span></span>
+        </code></pre>
+        <hr>
+        <h3 id="delete-artist-logo">Delete Artist Logo</h3>
+        <p>Removes one of an artist's logos. If it was the chosen one, the first remaining logo becomes the chosen one.</p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/art/delete/artist-logo</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+            <li><strong>Consumes</strong>: <code>application/x-www-form-urlencoded</code></li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
+            <li><strong>pos</strong> (int, required): Which logo, starting at 0.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Logo removed.</li>
+            <li><strong>400 Bad Request</strong>: Nothing at that position.</li>
+            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
+            <li><strong>404 Not Found</strong>: Artist not found.</li>
+        </ul>
+        <p><strong>Example Request</strong>:</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/art/delete/artist-logo" \
+             -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
+        </span>     -<span class="ruby">d <span class="hljs-string">"id=artist456&amp;pos=0"</span></span>
+        </code></pre>
+        <hr>
+        <h3 id="delete-artist-landscape">Delete Artist Landscape</h3>
+        <p>Removes one of an artist's 16:9 backgrounds. If it was the chosen one, the first remaining one becomes the chosen one.</p>
+        <p><strong>Details:</strong></p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/art/delete/artist-landscape</code></li>
+            <li><strong>Method</strong>: <code>POST</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin role</li>
+            <li><strong>Consumes</strong>: <code>application/x-www-form-urlencoded</code></li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
+            <li><strong>pos</strong> (int, required): Which background, starting at 0.</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Background removed.</li>
+            <li><strong>400 Bad Request</strong>: Nothing at that position.</li>
+            <li><strong>401 Unauthorized</strong>: User lacks necessary permissions.</li>
+            <li><strong>404 Not Found</strong>: Artist not found.</li>
+        </ul>
+        <p><strong>Example Request</strong>:</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/art/delete/artist-landscape" \
+             -<span class="ruby">H <span class="hljs-string">"Authorization: Bearer &lt;Admin-JWT&gt;"</span> \
+        </span>     -<span class="ruby">d <span class="hljs-string">"id=artist456&amp;pos=0"</span></span>
         </code></pre>
         <hr>
         <h3 id="delete-playlist-artwork">Delete Playlist Artwork</h3>

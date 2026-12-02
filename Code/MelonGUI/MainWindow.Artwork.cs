@@ -31,7 +31,7 @@ public sealed partial class MainWindow
     private async Task ArtworkSection(StackPanel page)
     {
         var art = await Read<ArtworkStatus>(nameof(IMelonAdministration.GetArtwork));
-        Section(page, "Artist artwork");
+        Section(page, "Artwork");
 
         var afterScan = new ToggleSwitch { IsOn = art.FetchAfterScan, OnContent = T("On"), OffContent = T("Off") };
         afterScan.Toggled += async (_, _) => await Act(() => Command(nameof(IMelonAdministration.SetArtworkFetchAfterScan), new { enabled = afterScan.IsOn }));
@@ -41,10 +41,10 @@ public sealed partial class MainWindow
         if (!art.Running)
         {
             fetchButtons.Children.Add(ButtonFor("Fetch missing artwork", () => FetchArtwork(false)));
-            fetchButtons.Children.Add(ButtonFor("Retry artists checked recently", () => FetchArtwork(true)));
+            fetchButtons.Children.Add(ButtonFor("Retry everything checked recently", () => FetchArtwork(true)));
         }
         var stateText = Text(fetchState, "CaptionTextBlockStyle");
-        var summary = Stack(Row(Stack(Text(T("Fetch after library scans")), Text(T("Fills in missing artist pictures and banners."), "CaptionTextBlockStyle")), afterScan),
+        var summary = Stack(Row(Stack(Text(T("Fetch after library scans")), Text(T("Fills in missing artist pictures, logos, banners, backgrounds and album covers."), "CaptionTextBlockStyle")), afterScan),
             Row(stateText, fetchButtons));
         if (art.Running)
         {
@@ -65,7 +65,8 @@ public sealed partial class MainWindow
     {
         string state = !p.Installed ? T("This provider’s plugin is not loaded.")
             : p.RequiresApiKey && !p.HasApiKey ? T("Needs API key")
-            : p.RequiresApiKey ? T("API key saved") : T("No API key needed");
+            : p.HasApiKey ? T("API key saved")
+            : p.AcceptsApiKey ? T("Free key in use; add your own for higher limits") : T("No API key needed");
         var info = Stack(Text($"{p.Priority + 1}.  {p.Name}", "BodyStrongTextBlockStyle"), Text(p.Description, "CaptionTextBlockStyle"),
             Text(state, "CaptionTextBlockStyle"));
         info.Spacing = 2;
@@ -77,8 +78,8 @@ public sealed partial class MainWindow
         down.IsEnabled = p.Priority < ids.Count - 1;
         actions.Children.Add(up); actions.Children.Add(down);
 
-        if (p.RequiresApiKey && p.Installed)
-            actions.Children.Add(ButtonFor(p.HasApiKey ? "API key" : "Set up", () => SetupProvider(p)));
+        if ((p.RequiresApiKey || p.AcceptsApiKey) && p.Installed)
+            actions.Children.Add(ButtonFor(p.HasApiKey || !p.RequiresApiKey ? "API key" : "Set up", () => SetupProvider(p)));
         if (p.Installed && (!p.RequiresApiKey || p.HasApiKey))
             actions.Children.Add(ButtonFor("Test", () => TestProvider(p)));
 
@@ -113,12 +114,12 @@ public sealed partial class MainWindow
         var key = new PasswordBox { Header = T("API key"), PlaceholderText = p.HasApiKey ? T("Saved. Enter a new key to replace it.") : "" };
         var content = Stack(Text(p.Description));
         if (p.ApiKeyUrl != null)
-            content.Children.Add(new HyperlinkButton { Content = T("Get a free API key"), NavigateUri = new Uri(p.ApiKeyUrl), Padding = new Thickness(0) });
+            content.Children.Add(new HyperlinkButton { Content = T(p.RequiresApiKey ? "Get a free API key" : "Get an API key"), NavigateUri = new Uri(p.ApiKeyUrl), Padding = new Thickness(0) });
         content.Children.Add(key);
         bool remove = false;
         if (p.HasApiKey)
         {
-            var removeBox = new CheckBox { Content = T("Remove the saved key and disable this provider") };
+            var removeBox = new CheckBox { Content = T(p.RequiresApiKey ? "Remove the saved key and disable this provider" : "Remove the saved key and use the free one") };
             removeBox.Checked += (_, _) => { remove = true; key.IsEnabled = false; };
             removeBox.Unchecked += (_, _) => { remove = false; key.IsEnabled = true; };
             content.Children.Add(removeBox);

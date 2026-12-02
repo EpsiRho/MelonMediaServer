@@ -87,7 +87,7 @@
                 <tr>
                     <td><code>ArtistBannerArtCount</code></td>
                     <td><code>int</code></td>
-                    <td>Number of banner images available for the artist.</td>
+                    <td>Number of banners (thin, wide strips) the artist has.</td>
                 </tr>
                 <tr>
                     <td><code>ArtistPfpDefault</code></td>
@@ -108,6 +108,46 @@
                     <td><code>ArtistBannerPaths</code></td>
                     <td><code>List&lt;string&gt;</code></td>
                     <td>File paths or URLs to the artist&#39;s banner images.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLogoArtCount</code></td>
+                    <td><code>int</code></td>
+                    <td>Number of logos the artist has. 0 means show the name as text.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLogoDefault</code></td>
+                    <td><code>int</code></td>
+                    <td>Index of the chosen logo.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLogoPaths</code></td>
+                    <td><code>List&lt;string&gt;</code></td>
+                    <td>File names of the artist&#39;s logos.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLandscapeArtCount</code></td>
+                    <td><code>int</code></td>
+                    <td>Number of 16:9 backgrounds the artist has.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLandscapeDefault</code></td>
+                    <td><code>int</code></td>
+                    <td>Index of the chosen background.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLandscapePaths</code></td>
+                    <td><code>List&lt;string&gt;</code></td>
+                    <td>File names of the artist&#39;s backgrounds.</td>
+                </tr>
+                <tr>
+                    <td><code>MusicBrainzArtistId</code></td>
+                    <td><code>string?</code></td>
+                    <td>The artist&#39;s MusicBrainz id, from tags or looked up by the artwork scan. Empty when there was no clear match, null until looked up.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtworkCheckedUtc</code></td>
+                    <td><code>DateTime?</code></td>
+                    <td>When the artwork scan last asked providers about this artist.</td>
                 </tr>
             </tbody>
         </table>
@@ -222,6 +262,26 @@
                     <td><code>ArtistBannerArtDefault</code></td>
                     <td><code>int</code></td>
                     <td>Index of the default banner image.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLogoArtCount</code></td>
+                    <td><code>int</code></td>
+                    <td>Number of logos. 0 means show the name as text.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLogoDefault</code></td>
+                    <td><code>int</code></td>
+                    <td>Index of the chosen logo.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLandscapeArtCount</code></td>
+                    <td><code>int</code></td>
+                    <td>Number of 16:9 backgrounds.</td>
+                </tr>
+                <tr>
+                    <td><code>ArtistLandscapeDefault</code></td>
+                    <td><code>int</code></td>
+                    <td>Index of the chosen background.</td>
                 </tr>
                 <tr>
                     <td><code>PlayCounts</code></td>

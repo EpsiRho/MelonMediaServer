@@ -1302,6 +1302,10 @@ namespace Melon.LocalClasses
                         { "ArtistBannerArtCount", 1 },
                         { "ArtistPfpDefault", 1 },
                         { "ArtistBannerArtDefault", 1 },
+                        { "ArtistLogoArtCount", 1 },
+                        { "ArtistLogoDefault", 1 },
+                        { "ArtistLandscapeArtCount", 1 },
+                        { "ArtistLandscapeDefault", 1 },
                         { "SkipCounts", 1 },
                         { "Ratings", 1 },
                         { "ServerURL", 1 },
@@ -1325,6 +1329,10 @@ namespace Melon.LocalClasses
                         .Include("ArtistBannerArtCount")
                         .Include("ArtistPfpDefault")
                         .Include("ArtistBannerArtDefault")
+                        .Include("ArtistLogoArtCount")
+                        .Include("ArtistLogoDefault")
+                        .Include("ArtistLandscapeArtCount")
+                        .Include("ArtistLandscapeDefault")
                         .Include("PlayCounts")
                         .Include("SkipCounts")
                         .Include("Ratings")

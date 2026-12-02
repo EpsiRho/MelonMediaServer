@@ -216,6 +216,76 @@ namespace MelonWebApi.Controllers
         }
 
         /// <summary>
+        /// Uploads a logo for a specific artist. Keep it on a transparent background: clients draw it over artwork in
+        /// place of the artist's name.
+        /// </summary>
+        /// <param name="id">The unique identifier of the artist.</param>
+        /// <param name="image">The logo, ideally a PNG with transparency.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        /// <response code="200">If the logo is successfully uploaded.</response>
+        /// <response code="400">If the image can't be read.</response>
+        /// <response code="404">If the artist is not found.</response>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("artist-logo")]
+        [Consumes("multipart/form-data")]
+        [UploadLimit(UploadKind.Artwork)]
+        public Task<ObjectResult> UploadArtistLogo(string id, IFormFile image) =>
+            AddArtistArt("artist-logo", "ArtistLogos", id, image, a => a.ArtistLogoPaths, a => a.ArtistLogoArtCount, "Artist logo uploaded");
+
+        /// <summary>
+        /// Uploads a 16:9 background for a specific artist, for TVs and wide screens.
+        /// </summary>
+        /// <param name="id">The unique identifier of the artist.</param>
+        /// <param name="image">The background.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        /// </remarks>
+        /// <response code="200">If the background is successfully uploaded.</response>
+        /// <response code="400">If the image can't be read.</response>
+        /// <response code="404">If the artist is not found.</response>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("artist-landscape")]
+        [Consumes("multipart/form-data")]
+        [UploadLimit(UploadKind.Artwork)]
+        public Task<ObjectResult> UploadArtistLandscape(string id, IFormFile image) =>
+            AddArtistArt("artist-landscape", "ArtistLandscapes", id, image, a => a.ArtistLandscapePaths, a => a.ArtistLandscapeArtCount, "Artist background uploaded");
+
+        private async Task<ObjectResult> AddArtistArt(string route, string folder, string id, IFormFile image,
+            System.Linq.Expressions.Expression<Func<Artist, IEnumerable<string>>> paths, System.Linq.Expressions.Expression<Func<Artist, int>> count, string done)
+        {
+            var curId = ((ClaimsIdentity)User.Identity).Claims
+                      .Where(c => c.Type == ClaimTypes.UserData)
+                      .Select(c => c.Value).FirstOrDefault();
+            var args = new WebApiEventArgs($"api/art/upload/{route}", curId, new Dictionary<string, object>()
+                {
+                    { "id", id }
+                });
+            var artists = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<Artist>("Artists");
+            if (!artists.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).Any())
+            {
+                args.SendEvent("Artist not found", 404, Program.mWebApi);
+                return new ObjectResult("Artist not found") { StatusCode = 404 };
+            }
+
+            // Unique names: a count-based name would reuse one freed by a delete while another entry still points at it.
+            var (name, failed) = await SaveImage(image, folder, $"{id}-{ObjectId.GenerateNewId()}", args);
+            if (failed != null) return failed;
+            var added = artists.UpdateOne(Builders<Artist>.Filter.Eq(x => x._id, id), Builders<Artist>.Update.Push(paths, name).Inc(count, 1));
+            if (added.MatchedCount == 0)
+            {
+                try { System.IO.File.Delete(SafePath.Combine(Path.Combine(StateManager.melonPath, folder), name)); } catch (IOException) { }
+                args.SendEvent("Artist not found", 404, Program.mWebApi);
+                return new ObjectResult("Artist not found") { StatusCode = 404 };
+            }
+            args.SendEvent(done, 200, Program.mWebApi);
+            return new ObjectResult(done) { StatusCode = 200 };
+        }
+
+        /// <summary>
         /// Uploads an album artwork for a specific album.
         /// </summary>
         /// <param name="id">The unique identifier of the album.</param>
