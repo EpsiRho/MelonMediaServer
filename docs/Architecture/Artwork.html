@@ -106,9 +106,15 @@
         <ul>
           <li>Ids in your tags (from Picard, beets and the like) are used first.</li>
           <li>
-            Without them, Melon looks the artist up on MusicBrainz by name and
-            uses your albums to tell apart artists who share a name. If it still
-            can't tell, it leaves the artist alone rather than guess.
+            Without them, a name alone is never enough. The artist found on
+            MusicBrainz, Deezer or TheAudioDB has to have one of your albums by
+            that artist, even when nobody else has the name. If none match, the
+            artist is left alone rather than guessed.
+          </li>
+          <li>
+            Artists with no albums of their own in your library (who only appear
+            on other artists' tracks) and no id in the tags have nothing to check
+            against, so they don't get fetched art. Upload it for them instead.
           </li>
           <li>
             Album covers by name need both the album title and the artist to
