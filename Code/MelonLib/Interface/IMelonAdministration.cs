@@ -87,8 +87,11 @@ public record RemoteAccessStatus(bool Enabled, string Method, bool RouterPort, b
 /// <summary>Everything a client needs to find this server again. Encoded in invite and sign-in QR codes.</summary>
 /// <param name="Fingerprint">SHA-256 of the HTTPS certificate (DER), base64url. Clients pin it.</param>
 /// <param name="PkarrKey">z-base32 public key the server publishes its addresses under, when Pkarr is on.</param>
+/// <param name="NextFingerprint">While a certificate upgrade is pending: the fingerprint Melon serves from
+/// <paramref name="NextFingerprintFromUtc"/> on. Clients pin it alongside <paramref name="Fingerprint"/>, but only when read
+/// over HTTPS whose certificate matched their pin (the server leaves it out over plain HTTP).</param>
 public record ConnectionInfo(string ServerId, string Name, string? Fingerprint, ServerEndpoint[] Endpoints, string? PkarrKey,
-    RemoteAccessStatus Remote);
+    RemoteAccessStatus Remote, string? NextFingerprint = null, DateTime? NextFingerprintFromUtc = null);
 
 /// <summary>What Remote Access should use. <paramref name="Method"/> is Automatic, Tailscale or ReverseProxy.</summary>
 /// <param name="PublicUrl">ReverseProxy only: the address clients use, such as https://music.example.com.</param>
@@ -110,10 +113,14 @@ public record NetworkDiagnostics(DateTime CheckedUtc, string? PublicIPv4, string
 /// <param name="Mode">Automatic (Melon manages ports and its own certificate) or Custom (your listening URL and certificate).</param>
 /// <param name="BroadcastName">The name other devices see on the local network. Empty means "Melon on {computer}".</param>
 /// <param name="ServerLink">The server's address plus how to find it, for a "connect to this server" QR code (no sign-in code).</param>
+/// <param name="AllowPlainHttp">Automatic mode: the API is also served over plain HTTP to the home network.</param>
+/// <param name="NextFingerprint">A certificate upgrade is pending: the fingerprint served from <paramref name="NextFingerprintFromUtc"/> on.</param>
+/// <param name="CertificateWeak">The certificate in use is older than current advice (ECDSA below P-384, RSA below 3072 bits).</param>
 public record NetworkOverview(string Mode, int HttpPort, int HttpsPort, string ListeningUrl, string? CertificatePath, string? Fingerprint,
     bool Broadcast, string BroadcastName, string BroadcastNameInUse, string ServiceType, string? BroadcastProblem, ServerEndpoint[] Endpoints,
     RemoteAccessStatus Remote, NetworkDiagnostics? Diagnostics, string[] BlockedAddresses, string? PkarrKey, bool TailscaleInstalled,
-    string? ServerLink = null);
+    string? ServerLink = null, bool AllowPlainHttp = false, string? NextFingerprint = null, DateTime? NextFingerprintFromUtc = null,
+    bool CertificateWeak = false);
 
 /// <summary>An address that looks like it's up to no good, from the security log and remote traffic.</summary>
 /// <param name="Local">The address is on the home network.</param>
@@ -167,6 +174,10 @@ public interface IMelonAdministration
     void UseCustomNetworking(string listeningUrl, string certificatePath, string certificatePassword);
     /// <summary>Local network broadcast (mDNS, service type _melon._tcp). An empty name means "Melon on {computer}".</summary>
     void SetBroadcast(bool enabled, string name);
+    /// <summary>Automatic mode: also serve the API over plain HTTP to the home network, for apps that can't use HTTPS. Applies at once.</summary>
+    void SetPlainHttp(bool allowed);
+    /// <summary>Serves the pending replacement certificate now instead of on its date. Apps that haven't learned it ask to confirm it.</summary>
+    bool UpgradeCertificateNow();
     /// <summary>Checks the public address, CGNAT, double NAT, IPv6, the router's port opening and whether the address changes.</summary>
     Task<NetworkDiagnostics> DiagnoseNetwork();
     Task<RemoteAccessStatus> EnableRemoteAccess(RemoteAccessOptions options);

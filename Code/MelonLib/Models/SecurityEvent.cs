@@ -54,6 +54,10 @@ namespace Melon.Models
         public const string InviteRevoked = "InviteRevoked";
         public const string RemoteAccessEnabled = "RemoteAccessEnabled";
         public const string RemoteAccessDisabled = "RemoteAccessDisabled";
+        /// <summary>Plain HTTP on the home network was turned on or off (Detail says which).</summary>
+        public const string PlainHttpChanged = "PlainHttpChanged";
+        /// <summary>Melon started serving a new HTTPS certificate (Detail has its fingerprint).</summary>
+        public const string CertificateChanged = "CertificateChanged";
         /// <summary>The first request of the day from an address outside the home network.</summary>
         public const string RemoteClientSeen = "RemoteClientSeen";
         /// <summary>A request from outside the home network while Remote Access was off (or over plain HTTP).</summary>

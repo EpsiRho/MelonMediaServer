@@ -86,18 +86,36 @@ public sealed partial class MainWindow
         Section(page, "Connection");
         if (automatic)
         {
-            page.Children.Add(Card(Stack(
+            var plainHttp = new ToggleSwitch { Header = T(NetworkText.PlainHttpQuestion), IsOn = net.AllowPlainHttp };
+            plainHttp.Toggled += async (_, _) => await Act(() => Command(nameof(IMelonAdministration.SetPlainHttp), new { allowed = plainHttp.IsOn }));
+            var card = Stack(
                 Row(Stack(Text(T("Automatic"), "BodyStrongTextBlockStyle"),
                         Text(T("Melon listens on every network this computer is on and makes its own HTTPS certificate. Apps check that certificate by its fingerprint, so you don't need a domain name."))),
                     ButtonFor("Change ports", () => EditPorts(net), refresh: true)),
                 Caption($"HTTP {net.HttpPort} · HTTPS {net.HttpsPort}"),
+                plainHttp, Caption(T(NetworkText.PlainHttpHelp)),
                 Across(ButtonFor("Server QR code", () => ShowServerQr(net), true)),
-                AddressList(net))));
+                AddressList(net));
+            if (net.NextFingerprint != null && net.NextFingerprintFromUtc is { } from)
+                card.Children.Add(Stack(Text(T(NetworkText.CertificateUpgradeTitle), "BodyStrongTextBlockStyle"),
+                    Text(T(NetworkText.CertificateUpgrade(from))),
+                    Across(ButtonFor("Switch now", async () =>
+                    {
+                        if (await Dialog("Switch to the new certificate now?", Text(T(NetworkText.UpgradeNowWarning)), "Switch"))
+                            await Command(nameof(IMelonAdministration.UpgradeCertificateNow));
+                    }, refresh: true))));
+            page.Children.Add(Card(card));
         }
         else
         {
             var details = Stack(Caption(T("Listening URL") + ": " + net.ListeningUrl));
             if (!string.IsNullOrEmpty(net.CertificatePath)) details.Children.Add(Caption(T("Certificate") + ": " + net.CertificatePath));
+            if (net.CertificateWeak)
+            {
+                var weak = Text(T(NetworkText.WeakCertificateTitle) + ". " + T(NetworkText.WeakCertificateHelp));
+                weak.Foreground = Resource("SystemFillColorCautionBrush");
+                details.Children.Add(weak);
+            }
             page.Children.Add(Card(Stack(
                 Row(Stack(Text(T("Custom"), "BodyStrongTextBlockStyle"),
                         Text(T("Melon uses your own listening URL and certificate. Apps can still connect by that address, but the local network broadcast and automatic Remote Access need automatic networking."))),
@@ -148,6 +166,7 @@ public sealed partial class MainWindow
             list.Children.Add(Row(url, Caption(T(NetworkText.Kind(endpoint.Kind)))));
         }
         if (net.Fingerprint != null) { var fp = Caption(T("Certificate fingerprint") + ": " + net.Fingerprint); fp.IsTextSelectionEnabled = true; list.Children.Add(fp); }
+        if (net.NextFingerprint != null) { var fp = Caption(T("Next certificate fingerprint") + ": " + net.NextFingerprint); fp.IsTextSelectionEnabled = true; list.Children.Add(fp); }
         if (net.PkarrKey != null) { var key = Caption("Pkarr " + T("key") + ": " + net.PkarrKey); key.IsTextSelectionEnabled = true; list.Children.Add(key); }
         return new Expander { Header = T("Addresses") + $" ({net.Endpoints.Length})", Content = list,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };

@@ -17,7 +17,24 @@ public sealed partial class ServerAdministration
             RemoteAccessService.Fingerprint(), s.Broadcast, s.BroadcastName ?? "", LocalBroadcast.NameFor(s.BroadcastName ?? ""), LocalBroadcast.ServiceType,
             LocalBroadcast.Problem, RemoteAccessService.Endpoints(), RemoteAccessService.Status, RemoteAccessService.LastDiagnostics,
             [.. s.BlockedAddresses.Select(b => b.Address)], automatic && s.RemoteAccess.PublishPkarr ? NetworkIdentity.PkarrPublicKey : null,
-            NetAddresses.TailscaleInstalled(), RemoteAccessService.BuildServerLink());
+            NetAddresses.TailscaleInstalled(), RemoteAccessService.BuildServerLink(), s.AllowPlainHttp,
+            automatic ? NetworkIdentity.NextFingerprint : null, automatic ? NetworkIdentity.NextFingerprintFromUtc : null,
+            RemoteAccessService.CertificateWeak());
+    }
+
+    public void SetPlainHttp(bool allowed)
+    {
+        if (MelonSettings.AllowPlainHttp == allowed) return;
+        ChangeSettings(s => s.AllowPlainHttp = allowed);
+        SecurityLog.Record(SecurityEventKinds.PlainHttpChanged, detail: allowed ? "Turned on for the home network" : "Turned off");
+        RemoteAccessService.UpdateBroadcast(MelonSettings);
+        Messages.Publish("settings", "Plain HTTP changed.");
+    }
+
+    public bool UpgradeCertificateNow()
+    {
+        if (MelonSettings.NetworkMode != "Automatic") throw new InvalidOperationException("Melon only upgrades its own certificate. Replace a custom certificate yourself.");
+        return NetworkIdentity.UpgradeNow();
     }
 
     public void UseAutomaticNetworking(int httpPort = 14524, int httpsPort = 14525)

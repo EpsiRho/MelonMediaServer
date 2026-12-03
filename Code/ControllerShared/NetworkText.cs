@@ -24,6 +24,17 @@ internal static class NetworkText
 
     public const string BroadcastHelp = "Devices on your network look for the service type _melon._tcp. The name is what they show, and it's what tells two Melon servers on one network apart.";
     public const string FirewallHelp = "Windows blocks other devices from reaching Melon until it's allowed through Windows Firewall.";
+    public const string PlainHttpQuestion = "Allow plain HTTP on the home network";
+    public const string PlainHttpHelp = "Off: apps sign in, browse and stream over HTTPS with Melon's own certificate, which they check by fingerprint, so nobody else on your Wi-Fi can read passwords or listening. Turn this on only for an app that can't use HTTPS. Outside your network Melon is always HTTPS.";
+    public const string CertificateUpgradeTitle = "Certificate upgrade";
+    public const string WeakCertificateTitle = "Your certificate is due for an upgrade";
+    public const string WeakCertificateHelp = "Its key is weaker than current advice. Replace it with an ECDSA P-384 or RSA 3072-bit certificate.";
+
+    /// <summary>A pending upgrade of Melon's own certificate: what happens on the date, and what switching early costs.</summary>
+    public static string CertificateUpgrade(DateTime fromUtc) =>
+        $"Melon made a stronger (P-384) certificate and starts using it on {fromUtc.ToLocalTime():d}. Apps that connect before then learn it by themselves. Apps that don't will ask you to confirm the new fingerprint once, as when you first paired them.";
+    public const string UpgradeNowWarning = "Apps that haven't connected since the upgrade was scheduled will ask you to confirm the new fingerprint. Apps that have will carry on as usual.";
+
     public const string ServerQrHelp = "Scan this with Galia or Watermelon to connect to this server, then sign in. It holds the server's addresses, not a sign-in code. To add someone new, make an invite in Users instead.";
 
     /// <summary>Whether a friend can use an invite from their own home, given how the server is set up.</summary>

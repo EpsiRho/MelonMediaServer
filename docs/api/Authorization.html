@@ -79,6 +79,33 @@ Content-Type: application/json
             as a QR code. The new device calls <code>auth/device-link/redeem</code>. The code holds no password, works once and
             expires after 2 minutes.</p>
         <p>Opening <code>/auth/join</code> or <code>/auth/link</code> in a browser shows a short page explaining what to do in the app.</p>
+        <hr>
+        <h3 id="certificate">Finding the server and trusting its certificate</h3>
+        <p>In automatic mode Melon makes its own HTTPS certificate, so a normal certificate check fails. Apps check it by its
+            <strong>fingerprint</strong> instead: the SHA-256 of the certificate's DER bytes, base64url with no padding. The app pins the
+            fingerprint the first time it pairs (from the <code>fp=</code> in a QR code), then refuses any connection whose certificate
+            doesn't match.</p>
+        <p><code>GET /api/server/identity</code> needs no sign-in and answers on both ports:</p>
+        <pre><code class="lang-json">{
+  "id": "b72afb59a30f9794",          // same for the life of this Melon install
+  "name": "Melon on DESKTOP",
+  "version": "0.9.0.1",
+  "fingerprint": "PTSsK3Vu…",        // the certificate served right now
+  "httpsPort": 14525,                // automatic mode only
+  "plainHttp": false,                // false: the HTTP port answers nothing but this
+  "nextFingerprint": null,           // during a certificate upgrade, see below
+  "nextFingerprintFrom": null
+}</code></pre>
+        <p><strong>Plain HTTP.</strong> It's off by default. The HTTP port then answers only this endpoint, and everything else gets a
+            403 saying to use HTTPS. An app holding an old <code>http://</code> address should read <code>httpsPort</code> here and move
+            over. Don't pin <code>fingerprint</code> from an HTTP answer, because anyone on the network could have written it.</p>
+        <p><strong>Certificate upgrades.</strong> Melon's certificates are ECDSA P-384. A server set up with an older P-256 certificate
+            makes a P-384 one and keeps serving the old one for 30 days. During that time <code>nextFingerprint</code> and
+            <code>nextFingerprintFrom</code> are set, both here and in <code>GET /api/server/connection</code>. QR codes carry
+            <code>fpn=</code> too. When an app reads <code>nextFingerprint</code> over HTTPS whose certificate matched its pin, it should
+            pin it as well, and accept either fingerprint until the old one stops being served. The server only sends it over HTTPS.
+            An app that missed the window sees an unknown fingerprint. It should then ask the user to confirm it, the same as first
+            pairing, rather than failing quietly.</p>
 
     </div>
     </div>

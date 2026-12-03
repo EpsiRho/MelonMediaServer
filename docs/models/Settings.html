@@ -138,6 +138,11 @@
         <td>HTTP port in Automatic mode (14524 by default).</td>
         </tr>
         <tr>
+        <td><code>AllowPlainHttp</code></td>
+        <td><code>bool</code></td>
+        <td>Automatic mode: also serve the API over plain HTTP to the home network. Off by default: the HTTP port then only answers <code>api/server/identity</code>, and everything else is HTTPS only.</td>
+        </tr>
+        <tr>
         <td><code>HttpsPort</code></td>
         <td><code>int</code></td>
         <td>HTTPS port in Automatic mode (14525 by default).</td>

@@ -71,6 +71,7 @@ internal sealed partial class Controller
     {
         var rows = net.Endpoints.Select(e => (T(NetworkText.Kind(e.Kind)), e.Url, Tone.Normal)).ToList();
         if (net.Fingerprint != null) rows.Add((T("Certificate fingerprint"), net.Fingerprint, Tone.Muted));
+        if (net.NextFingerprint != null) rows.Add((T("Next certificate fingerprint"), net.NextFingerprint, Tone.Muted));
         if (net.PkarrKey != null) rows.Add(("Pkarr " + T("key"), net.PkarrKey, Tone.Muted));
         return ShowBlocks("Addresses", new Para(T("Apps learn these from QR codes and keep them up to date, so nobody has to type them."), Tone.Muted), new KeyValues(rows));
     }
@@ -94,6 +95,10 @@ internal sealed partial class Controller
         if (net.BroadcastProblem != null) page.Body.Add(new Callout(T(net.BroadcastProblem), Tone.Warn));
         if (!automatic)
             page.Body.Add(new Callout(T("Melon uses your own listening URL and certificate. Apps can still connect by that address, but the local network broadcast and automatic Remote Access need automatic networking."), Tone.Info, T("Custom setup")));
+        if (net.CertificateWeak)
+            page.Body.Add(new Callout(T(NetworkText.WeakCertificateHelp), Tone.Warn, T(NetworkText.WeakCertificateTitle)));
+        if (automatic && net.NextFingerprint != null && net.NextFingerprintFromUtc is { } upgradeFrom)
+            page.Body.Add(new Callout(T(NetworkText.CertificateUpgrade(upgradeFrom)), Tone.Info, T(NetworkText.CertificateUpgradeTitle)));
 
         if (r.Enabled && r.State != "Custom")
         {
@@ -107,6 +112,7 @@ internal sealed partial class Controller
         page.Items.Add(Action("Server QR code", () => ServerQr(net)));
         page.Items.Add(new Entry(T("Addresses"), () => Addresses(net)) { Value = $"{net.Endpoints.Length:N0}" });
         if (automatic)
+        {
             page.Items.Add(Setting("Ports", $"{net.HttpPort} · {net.HttpsPort}", async () =>
             {
                 if (!int.TryParse(await Ask("HTTP port (home network)", net.HttpPort.ToString()), out var http) ||
@@ -115,6 +121,18 @@ internal sealed partial class Controller
                 await Write(nameof(Admin.UseAutomaticNetworking), new { httpPort = http, httpsPort = https });
                 firewallAllowed = null;
             }));
+            page.Items.Add(Setting("Plain HTTP", T(net.AllowPlainHttp ? "On" : "Off"), async () =>
+            {
+                if (!net.AllowPlainHttp) await Confirm(NetworkText.PlainHttpQuestion + "?", T(NetworkText.PlainHttpHelp));
+                await Write(nameof(Admin.SetPlainHttp), new { allowed = !net.AllowPlainHttp });
+            }));
+            if (net.NextFingerprint != null)
+                page.Items.Add(Action("Switch to the new certificate now", async () =>
+                {
+                    await Confirm("Switch to the new certificate now?", T(NetworkText.UpgradeNowWarning));
+                    await Write(nameof(Admin.UpgradeCertificateNow));
+                }));
+        }
         else
         {
             page.Items.Add(Action("Use automatic networking", async () =>

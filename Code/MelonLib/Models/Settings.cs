@@ -46,6 +46,12 @@ namespace Melon.Models
         public string? NetworkMode { get; set; }
         public int HttpPort { get; set; } = 14524;
         public int HttpsPort { get; set; } = 14525;
+        /// <summary>
+        /// Automatic mode: serve the API over plain HTTP on <see cref="HttpPort"/> to the home network, for apps that can't use
+        /// Melon's own certificate. Off by default: the HTTP port then only answers api/server/identity (so an app with an old
+        /// HTTP address learns the server is still there), and everything else (signing in, browsing, streaming) is HTTPS only.
+        /// </summary>
+        public bool AllowPlainHttp { get; set; }
         /// <summary>Advertise Melon on the local network (mDNS, _melon._tcp).</summary>
         public bool Broadcast { get; set; } = true;
         /// <summary>Instance name other devices see. Empty means "Melon on {computer}".</summary>

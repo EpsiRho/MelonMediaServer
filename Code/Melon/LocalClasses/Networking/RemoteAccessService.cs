@@ -71,6 +71,7 @@ public static class RemoteAccessService
     {
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
+        NetworkIdentity.CertificateChanged += OnCertificateChanged;
         try
         {
             while (!stopping.IsCancellationRequested)
@@ -88,6 +89,7 @@ public static class RemoteAccessService
         {
             NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
             NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
+            NetworkIdentity.CertificateChanged -= OnCertificateChanged;
             lock (Gate) { settle?.Dispose(); settle = null; }
             LocalBroadcast.Stop();
         }
@@ -236,17 +238,49 @@ public static class RemoteAccessService
         string name = LocalBroadcast.NameFor(s.BroadcastName);
         var fingerprint = Fingerprint();
         // The home network addresses are part of the key: on a new network the broadcast has to name the new ones.
-        var key = on && https > 0 ? $"{name}|{https}|{(Automatic ? s.HttpPort : 0)}|{fingerprint}|{string.Join(",", NetAddresses.LanIPv4().Select(a => a.ToString()))}" : null;
+        // The HTTP port is only advertised when plain HTTP is on: otherwise it answers nothing but the identity check.
+        int http = Automatic && s.AllowPlainHttp ? s.HttpPort : 0;
+        var key = on && https > 0 ? $"{name}|{https}|{http}|{fingerprint}|{string.Join(",", NetAddresses.LanIPv4().Select(a => a.ToString()))}" : null;
         lock (BroadcastGate)
         {
             if (key == broadcastKey) return;
             broadcastKey = key;
             if (key == null) LocalBroadcast.Stop();
-            else LocalBroadcast.Start(name, https, Automatic ? s.HttpPort : 0, NetworkIdentity.ServerId, fingerprint);
+            else LocalBroadcast.Start(name, https, http, NetworkIdentity.ServerId, fingerprint);
         }
     }
 
     private static readonly object BroadcastGate = new();
+
+    /// <summary>Melon started serving a new certificate: log it, and broadcast and publish the new fingerprint right away.</summary>
+    private static void OnCertificateChanged()
+    {
+        _ = Task.Run(() =>
+        {
+            try { SecurityLog.Record(SecurityEventKinds.CertificateChanged, detail: "Fingerprint " + NetworkIdentity.Fingerprint(NetworkIdentity.Certificate)); }
+            catch (Exception) { }
+        });
+        Kick();
+    }
+
+    /// <summary>Whether the certificate in use is older than current advice (see <see cref="NetworkIdentity.IsCurrentStrength"/>).</summary>
+    public static bool CertificateWeak()
+    {
+        if (Automatic) return !NetworkIdentity.IsCurrentStrength(NetworkIdentity.Certificate);
+        var path = Security.GetSSLConfig()?.PathToCert;
+        if (string.IsNullOrEmpty(path)) return false;
+        lock (Gate)
+        {
+            if (customWeak is { } c && c.Path == path) return c.Weak;
+            bool weak = false;
+            try { using var cert = X509CertificateLoader.LoadPkcs12FromFile(path, Security.GetSSLConfig().Password); weak = !NetworkIdentity.IsCurrentStrength(cert); }
+            catch (Exception) { }
+            customWeak = (path, weak);
+            return weak;
+        }
+    }
+
+    private static (string Path, bool Weak)? customWeak;
 
     /// <summary>The certificate fingerprint clients should pin: Melon's own in Automatic mode, or the configured certificate's.</summary>
     public static string? Fingerprint()
@@ -310,16 +344,19 @@ public static class RemoteAccessService
     }
 
     public static ConnectionInfo Connection() => new(NetworkIdentity.ServerId, LocalBroadcast.NameFor(S.BroadcastName), Fingerprint(), Endpoints(),
-        S.RemoteAccess.Enabled && S.RemoteAccess.PublishPkarr && Automatic ? NetworkIdentity.PkarrPublicKey : null, Status);
+        S.RemoteAccess.Enabled && S.RemoteAccess.PublishPkarr && Automatic ? NetworkIdentity.PkarrPublicKey : null, Status,
+        Automatic ? NetworkIdentity.NextFingerprint : null, Automatic ? NetworkIdentity.NextFingerprintFromUtc : null);
 
     /// <summary>
     /// A sign-in or invite link for a QR code: "{home address}/auth/{page}?code=…", which older apps understand, plus the server
-    /// id (id), certificate fingerprint (fp), every address (e), the Pkarr key (pk) and the name (n) for newer ones.
+    /// id (id), certificate fingerprint (fp), the upcoming fingerprint during a certificate upgrade (fpn), every address (e), the
+    /// Pkarr key (pk) and the name (n) for newer ones. The code is a credential, so when plain HTTP is off the home address is
+    /// HTTPS and the code never crosses the network in the clear.
     /// </summary>
     public static string BuildLink(string page, string code)
     {
         var endpoints = Endpoints();
-        return $"{Home(endpoints)}/auth/{page}?code={Uri.EscapeDataString(code)}&{Hints(endpoints)}";
+        return $"{Home(endpoints, secret: true)}/auth/{page}?code={Uri.EscapeDataString(code)}&{Hints(endpoints)}";
     }
 
     /// <summary>
@@ -338,19 +375,22 @@ public static class RemoteAccessService
         var fingerprint = Fingerprint();
         var q = new List<string> { "v=2", "id=" + NetworkIdentity.ServerId };
         if (fingerprint != null) q.Add("fp=" + fingerprint);
+        if (Automatic && NetworkIdentity.NextFingerprint is { } next) q.Add("fpn=" + next);
         if (endpoints.Length > 0) q.Add("e=" + string.Join(",", endpoints.Select(e => Uri.EscapeDataString(e.Url))));
         if (s.RemoteAccess.Enabled && s.RemoteAccess.PublishPkarr && Automatic) q.Add("pk=" + NetworkIdentity.PkarrPublicKey);
         q.Add("n=" + Uri.EscapeDataString(LocalBroadcast.NameFor(s.BroadcastName)));
         return string.Join("&", q);
     }
 
-    private static string Home(ServerEndpoint[] endpoints)
+    private static string Home(ServerEndpoint[] endpoints, bool secret = false)
     {
         var s = S;
         // Invites get sent to friends who aren't home: a reverse proxy address (normal certificate) works for every app from
         // anywhere, so it goes first. Otherwise the home address; newer apps also try e= and pk= from wherever they are.
+        // Links without a code keep the plain HTTP address older apps expect (they only read the server from it); links with a
+        // code use it only while plain HTTP is on.
         string? home = endpoints.FirstOrDefault(e => e.Kind == "custom")?.Url;
-        home ??= Automatic ? NetAddresses.LanIPv4().Select(ip => NetAddresses.Url("http", ip, s.HttpPort)).FirstOrDefault() : null;
+        home ??= Automatic && (!secret || s.AllowPlainHttp) ? NetAddresses.LanIPv4().Select(ip => NetAddresses.Url("http", ip, s.HttpPort)).FirstOrDefault() : null;
         home ??= endpoints.FirstOrDefault()?.Url ?? (Automatic ? $"http://localhost:{s.HttpPort}" : "http://localhost:14524");
         return home.TrimEnd('/');
     }
