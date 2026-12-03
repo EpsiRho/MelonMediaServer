@@ -55,11 +55,56 @@ internal static class Platform
     public static Task Open(string path)
     {
         if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path);
-        return Launch(Path.GetFullPath(path));
+        path = Path.GetFullPath(path);
+        return Graphical ? Launch(path) : OpenInTmux(path);
+    }
+
+    private static bool Graphical => OperatingSystem.IsWindows() ||
+        (OperatingSystem.IsMacOS() ? !HasVariable("SSH_CONNECTION") : HasVariable("DISPLAY") || HasVariable("WAYLAND_DISPLAY"));
+
+    private static bool HasVariable(string name) => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name));
+
+    private static async Task OpenInTmux(string path)
+    {
+        if (Environment.GetEnvironmentVariable("TMUX_PANE") is { Length: > 0 } pane && Find("tmux") is string tmux &&
+            Browser() is string[] browser &&
+            await Silent(Command(tmux, "split-window", "-t", pane, ShellCommand([.. browser, path])), CancellationToken.None) == 0) return;
+        throw new IOException($"Couldn't open a file browser here. The folder is {path}\n" +
+            "To open folders from MelonCLI, run it inside tmux with mc, nvim or vim installed.");
+    }
+
+    /// <summary>
+    /// One string tmux hands to sh, with every word in single quotes so spaces and quotes in paths survive. Passing the
+    /// words as separate arguments only works on newer tmux; older versions join them with spaces first.
+    /// exec makes the pane run just this program, so it closes when the program exits.
+    /// </summary>
+    private static string ShellCommand(string[] words) =>
+        "exec " + string.Join(' ', words.Select(word => "'" + word.Replace("'", @"'\''") + "'"));
+
+    /// <summary>
+    /// What to open a folder with in tmux: mc first (it's a file browser), then the user's own editor, then nvim or vim.
+    /// $VISUAL and $EDITOR may carry arguments, like "code -w", so the first word is the program.
+    /// </summary>
+    private static string[]? Browser()
+    {
+        if (Find("mc") is string mc) return [mc];
+        foreach (var variable in new[] { "VISUAL", "EDITOR" })
+        {
+            var words = (Environment.GetEnvironmentVariable(variable) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) continue;
+            var program = Path.IsPathFullyQualified(words[0]) ? (File.Exists(words[0]) ? words[0] : null) : Find(words[0]);
+            if (program != null) return [program, .. words[1..]];
+        }
+        return Find("nvim") is string nvim ? [nvim] : Find("vim") is string vim ? [vim] : null;
     }
 
     public static Task Launch(string target)
     {
+        // With no display, xdg-open has nothing to open into, so hand the link to the user instead.
+        if (!Graphical)
+            throw new IOException(target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                ? "Couldn't open an email app here."
+                : $"Couldn't open a browser here. Open this link yourself:\n{target}");
         var start = OperatingSystem.IsWindows() ? new ProcessStartInfo(target) { UseShellExecute = true } :
             Command(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "xdg-open", target);
         using var process = Process.Start(start); return Task.CompletedTask;
