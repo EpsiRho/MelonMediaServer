@@ -68,10 +68,18 @@ internal static class Platform
     {
         if (Environment.GetEnvironmentVariable("TMUX_PANE") is { Length: > 0 } pane && Find("tmux") is string tmux &&
             Browser() is string[] browser &&
-            await Silent(Command(tmux, ["split-window", "-t", pane, "--", .. browser, path]), CancellationToken.None) == 0) return;
+            await Silent(Command(tmux, "split-window", "-t", pane, ShellCommand([.. browser, path])), CancellationToken.None) == 0) return;
         throw new IOException($"Couldn't open a file browser here. The folder is {path}\n" +
             "To open folders from MelonCLI, run it inside tmux with mc, nvim or vim installed.");
     }
+
+    /// <summary>
+    /// One string tmux hands to sh, with every word in single quotes so spaces and quotes in paths survive. Passing the
+    /// words as separate arguments only works on newer tmux; older versions join them with spaces first.
+    /// exec makes the pane run just this program, so it closes when the program exits.
+    /// </summary>
+    private static string ShellCommand(string[] words) =>
+        "exec " + string.Join(' ', words.Select(word => "'" + word.Replace("'", @"'\''") + "'"));
 
     /// <summary>
     /// What to open a folder with in tmux: mc first (it's a file browser), then the user's own editor, then nvim or vim.
