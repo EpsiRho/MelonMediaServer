@@ -112,9 +112,16 @@
       <h2 id="connecting">Letting Other Devices Connect</h2>
       <p>
         Once setup's done, Melon sets up its own networking. It listens on
-        <code>14524</code> (HTTP) and <code>14525</code> (HTTPS, with a certificate
-        it makes for itself), and it tells your network it's there, so phones and
-        other computers on the same Wi-Fi can find it without you typing an address.
+        <code>14525</code> (HTTPS, with a certificate it makes for itself), and it tells
+        your network it's there, so phones and other computers on the same Wi-Fi can
+        find it without you typing an address. Apps check the certificate by its
+        fingerprint, so you don't need a domain name for HTTPS at home.
+      </p>
+      <p>
+        <code>14524</code> is plain HTTP. By default it only answers the check apps use
+        to find the server; signing in and streaming happen over HTTPS. If you have an
+        app that can't use HTTPS, turn on <strong>Allow plain HTTP on the home network</strong>
+        in <strong>Networking</strong>.
       </p>
       <p>
         On Windows, MelonGUI and MelonCLI ask to let Melon through Windows Firewall.

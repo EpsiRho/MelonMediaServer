@@ -67,7 +67,8 @@ namespace Melon.LocalClasses
                         if (propertyInfo.PropertyType == typeof(string))
                         {
                             var data = (string)propertyInfo.GetValue(config);
-                            if (data == null)
+                            // Saving writes an unset value as "" without protecting it, so there's nothing to unprotect.
+                            if (string.IsNullOrEmpty(data))
                             {
                                 propertyInfo.SetValue(config, "");
                                 continue;

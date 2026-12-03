@@ -11,6 +11,8 @@ namespace MelonWebApi.Middleware;
 /// <item>Blocked addresses get 403, whatever the mode.</item>
 /// <item>In Automatic mode, addresses outside the home network get 403 unless Remote Access is on, and only over HTTPS. (A
 /// reverse proxy on this computer arrives from loopback and is allowed; it does its own TLS.)</item>
+/// <item>In Automatic mode, the home network gets HTTPS only unless plain HTTP is turned on; the HTTP port then answers just
+/// the identity check.</item>
 /// </list>
 /// </summary>
 internal static class NetworkGate
@@ -22,6 +24,13 @@ internal static class NetworkGate
         if (ip == null) { await next(); return; }
         if (NetworkGuard.IsBlocked(ip)) { NetworkGuard.NoteBlocked(ip); await Refuse(context, "This address is blocked."); return; }
         var scope = NetAddresses.Scope(ip);
+        if (scope == AddressScope.Local && RemoteAccessService.Automatic && !context.Request.IsHttps && !StateManager.MelonSettings.AllowPlainHttp
+            && !PlainHttpAnswers(context.Request))
+        {
+            await Refuse(context, $"Plain HTTP is off on this Melon server. Connect with HTTPS on port {StateManager.MelonSettings.HttpsPort}, " +
+                "or turn on plain HTTP in Melon's networking settings for apps that can't.");
+            return;
+        }
         if (scope is AddressScope.Loopback or AddressScope.Local || !RemoteAccessService.Automatic) { await next(); return; }
 
         var ra = StateManager.MelonSettings.RemoteAccess;
@@ -53,6 +62,14 @@ internal static class NetworkGate
             catch (Exception) { }
         }
     }
+
+    /// <summary>
+    /// With plain HTTP off, the HTTP port still answers the identity check, so an app holding an old http:// address learns the
+    /// server is there and which fingerprint to expect, then moves to HTTPS. Nothing secret is on it.
+    /// </summary>
+    private static bool PlainHttpAnswers(HttpRequest request) =>
+        (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
+        && request.Path.Equals("/api/server/identity", StringComparison.OrdinalIgnoreCase);
 
     private static Task Refuse(HttpContext context, string message)
     {

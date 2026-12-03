@@ -28,6 +28,8 @@ internal static class SecurityEventText
         SecurityEventKinds.InviteRevoked => "Invite revoked",
         SecurityEventKinds.RemoteAccessEnabled => "Remote Access turned on",
         SecurityEventKinds.RemoteAccessDisabled => "Remote Access turned off",
+        SecurityEventKinds.PlainHttpChanged => "Plain HTTP changed",
+        SecurityEventKinds.CertificateChanged => "HTTPS certificate changed",
         SecurityEventKinds.RemoteClientSeen => "Connection from outside your network",
         SecurityEventKinds.OutsideRequestRefused => "Outside connection refused",
         SecurityEventKinds.AddressBlocked => "Address blocked",

@@ -58,6 +58,23 @@
           <code>14524</code> (HTTP) and <code>14525</code> (HTTPS with its own
           certificate). <strong>Change ports</strong> if something else uses them.
         </li>
+        <li>
+          <strong>Allow plain HTTP on the home network:</strong> off by default. Apps sign
+          in, browse and stream over HTTPS, so nobody else on your Wi-Fi can read your
+          password or what you're playing. With this off, the HTTP port only answers the
+          check apps use to find the server, so an app that saved an old <code>http://</code>
+          address learns where HTTPS is and moves over. Turn it on only for an app that
+          can't use HTTPS. Outside your network Melon is always HTTPS, either way.
+        </li>
+        <li>
+          <strong>Certificate upgrade:</strong> Melon's certificate uses an ECDSA P-384 key.
+          Servers set up before that had a P-256 one, which is now weaker than advised.
+          Melon makes the new certificate by itself and keeps using the old one for 30
+          days. Apps that connect in that time learn the new fingerprint over the
+          connection they already trust, so the switch goes unnoticed. An app that stays
+          away the whole time asks you to confirm the new fingerprint once, like when you
+          first paired it. <strong>Switch now</strong> skips the wait.
+        </li>
         <li><strong>Windows Firewall:</strong> lets other devices reach Melon. Windows asks for admin permission.</li>
         <li>
           <strong>Local Network Broadcast:</strong> how devices on your network find

@@ -187,17 +187,20 @@ namespace MelonWebApi
 
                 builder.Logging.ClearProviders();
 
-                // Automatic: HTTP for the home network (and older apps), HTTPS with Melon's own certificate, which apps pin by
-                // fingerprint. Outside addresses are refused unless Remote Access is on (NetworkGate). Custom: as set up by hand.
+                // Automatic: HTTPS with Melon's own certificate, which apps pin by fingerprint, and an HTTP port that serves the
+                // home network only when plain HTTP is turned on (otherwise just the identity check). Outside addresses are refused
+                // unless Remote Access is on (NetworkGate). Custom: as set up by hand.
                 bool automatic = RemoteAccessService.Automatic;
                 if (automatic)
                 {
                     var settings = StateManager.MelonSettings;
-                    var certificate = NetworkIdentity.Certificate;
+                    _ = NetworkIdentity.Certificate; // made (or its upgrade scheduled) now, not on the first connection
                     builder.WebHost.ConfigureKestrel(options =>
                     {
                         options.ListenAnyIP(settings.HttpPort);
-                        options.ListenAnyIP(settings.HttpsPort, listen => listen.UseHttps(certificate));
+                        // Read per handshake, so a scheduled certificate upgrade takes effect without a restart.
+                        options.ListenAnyIP(settings.HttpsPort, listen => listen.UseHttps(https =>
+                            https.ServerCertificateSelector = (_, _) => NetworkIdentity.Certificate));
                     });
                 }
                 else
@@ -208,6 +211,8 @@ namespace MelonWebApi
                     {
                         if (Security.VerifySSLConfig(sslConfig) != "Valid") throw new InvalidOperationException("Invalid HTTPS certificate.");
                         var certificate = X509CertificateLoader.LoadPkcs12FromFile(sslConfig.PathToCert, sslConfig.Password);
+                        if (!NetworkIdentity.IsCurrentStrength(certificate))
+                            Log.Warning("The HTTPS certificate uses a key that's no longer recommended. Replace it with an ECDSA P-384 or RSA 3072-bit certificate.");
                         builder.WebHost.ConfigureKestrel(options => options.ConfigureHttpsDefaults(https => https.ServerCertificate = certificate));
                     }
                 }
@@ -286,7 +291,7 @@ namespace MelonWebApi
                 });
                 app.UseAuthorization();
                 app.UseRateLimiter();
-                // Automatic mode keeps plain HTTP for the home network, so there's nothing to redirect.
+                // Automatic mode answers plain HTTP itself (NetworkGate), and a redirect to a self-signed address wouldn't help.
                 if (!automatic) app.UseHttpsRedirection();
                 app.UseMiddleware<PluginMiddleware>();
 
