@@ -67,12 +67,36 @@ internal static class Platform
     private static async Task OpenInTmux(string path)
     {
         if (Environment.GetEnvironmentVariable("TMUX_PANE") is { Length: > 0 } pane && Find("tmux") is string tmux &&
-            (Find("mc") ?? Find("nvim") ?? Find("vim")) is string browser &&
-            await Silent(Command(tmux, "split-window", "-t", pane, "--", browser, path), CancellationToken.None) == 0) return;
-        throw new IOException("Failed to open file browser. Run MelonCLI inside tmux with mc, nvim or vim installed.");
+            Browser() is string[] browser &&
+            await Silent(Command(tmux, ["split-window", "-t", pane, "--", .. browser, path]), CancellationToken.None) == 0) return;
+        throw new IOException($"Couldn't open a file browser here. The folder is {path}\n" +
+            "To open folders from MelonCLI, run it inside tmux with mc, nvim or vim installed.");
     }
+
+    /// <summary>
+    /// What to open a folder with in tmux: mc first (it's a file browser), then the user's own editor, then nvim or vim.
+    /// $VISUAL and $EDITOR may carry arguments, like "code -w", so the first word is the program.
+    /// </summary>
+    private static string[]? Browser()
+    {
+        if (Find("mc") is string mc) return [mc];
+        foreach (var variable in new[] { "VISUAL", "EDITOR" })
+        {
+            var words = (Environment.GetEnvironmentVariable(variable) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) continue;
+            var program = Path.IsPathFullyQualified(words[0]) ? (File.Exists(words[0]) ? words[0] : null) : Find(words[0]);
+            if (program != null) return [program, .. words[1..]];
+        }
+        return Find("nvim") is string nvim ? [nvim] : Find("vim") is string vim ? [vim] : null;
+    }
+
     public static Task Launch(string target)
     {
+        // With no display, xdg-open has nothing to open into, so hand the link to the user instead.
+        if (!Graphical)
+            throw new IOException(target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                ? "Couldn't open an email app here."
+                : $"Couldn't open a browser here. Open this link yourself:\n{target}");
         var start = OperatingSystem.IsWindows() ? new ProcessStartInfo(target) { UseShellExecute = true } :
             Command(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "xdg-open", target);
         using var process = Process.Start(start); return Task.CompletedTask;
