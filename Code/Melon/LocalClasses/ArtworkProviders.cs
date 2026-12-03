@@ -40,10 +40,11 @@ internal static class ArtistNames
         return builder.ToString();
     }
 
+    /// <summary>Whether any of their album titles is one of ours, edition notes aside ("Adventure (Deluxe)" is "Adventure").</summary>
     public static bool SharesAlbum(IEnumerable<string> theirs, IReadOnlyList<string> ours)
     {
-        var keys = ours.Select(Key).Where(k => k.Length > 0).ToHashSet();
-        return theirs.Any(title => keys.Contains(Key(title)));
+        var keys = ours.SelectMany(t => new[] { Key(t), Key(AlbumTitles.Clean(t)) }).Where(k => k.Length > 0).ToHashSet();
+        return theirs.Any(title => keys.Contains(Key(title)) || keys.Contains(Key(AlbumTitles.Clean(title))));
     }
 }
 
@@ -75,8 +76,10 @@ internal static class MusicBrainz
         var exact = search.RootElement.GetProperty("artists").EnumerateArray()
             .Where(a => a.TryGetProperty("score", out var s) && s.GetInt32() >= 90 && ArtistNames.Same(a.GetProperty("name").GetString(), name))
             .Select(a => a.GetProperty("id").GetString()!).ToList();
-        if (exact.Count <= 1) return exact.FirstOrDefault();
-        if (albums.Count == 0) return null; // Several artists share this name and nothing tells them apart.
+        // No albums to check against (an admin's test lookup): only a name nobody else has will do.
+        if (albums.Count == 0) return exact.Count == 1 ? exact[0] : null;
+        // Otherwise the artist has to have one of the library's albums, even when the name looks unique: MusicBrainz
+        // may only know a different artist by that name.
         foreach (var id in exact.Take(3))
         {
             using var groups = await Get(http, $"https://musicbrainz.org/ws/2/release-group?artist={id}&fmt=json&limit=100", token);
@@ -139,10 +142,10 @@ internal sealed class DeezerProvider : IArtworkProvider
             .OrderByDescending(a => a.TryGetProperty("nb_fan", out var fans) ? fans.GetInt64() : 0)
             .Select(a => (Id: a.GetProperty("id").GetInt64(), Picture: a.TryGetProperty("picture_xl", out var p) ? p.GetString() : null))
             .ToList();
-        var match = matches.FirstOrDefault();
-        if (matches.Count > 1 && query.AlbumNames.Count > 0)
+        var match = matches.Count == 1 ? matches[0] : default;
+        if (query.AlbumNames.Count > 0)
         {
-            // Same name, different artists: pick the one whose albums overlap the library.
+            // A name alone doesn't prove it's the same artist: pick the one whose albums overlap the library.
             match = default;
             foreach (var candidate in matches.Take(3))
             {
@@ -285,7 +288,8 @@ internal sealed class TheAudioDbProvider : IArtworkProvider
                 using var albums = await Get(context, $"searchalbum.php?s={Uri.EscapeDataString(Text(named, "strArtist") ?? query.ArtistName)}", token);
                 var titles = albums != null && albums.RootElement.TryGetProperty("album", out var list) && list.ValueKind == JsonValueKind.Array
                     ? list.EnumerateArray().Select(a => Text(a, "strAlbum") ?? "").ToList() : [];
-                if (titles.Count > 0 && !titles.Any(t => query.AlbumNames.Any(a => AlbumTitles.Same(a, t)))) artist = null;
+                // No album list proves nothing either.
+                if (!titles.Any(t => query.AlbumNames.Any(a => AlbumTitles.Same(a, t)))) artist = null;
             }
         }
         using var _ = document;

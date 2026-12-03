@@ -16,6 +16,8 @@ internal sealed class ArtworkConfig
     public string Keys { get; set; } = "{}";
     /// <summary>Set once banners fetched as 16:9 backgrounds have moved to the landscape slot.</summary>
     public bool BannersSplit { get; set; }
+    /// <summary>Set once MusicBrainz IDs looked up under the old, looser name matching have been forgotten.</summary>
+    public bool NameMatchesConfirmed { get; set; }
 }
 
 /// <summary>Registry of artwork providers and the background job that fills in missing artist and album artwork.</summary>
@@ -81,7 +83,8 @@ public sealed class ArtworkService : IArtworkProviderRegistry
         Storage.SaveConfigFile(ConfigFile, new ArtworkConfig
         {
             FetchAfterScan = config.FetchAfterScan, Order = [.. config.Order],
-            Enabled = new(config.Enabled), Keys = config.Keys, BannersSplit = config.BannersSplit
+            Enabled = new(config.Enabled), Keys = config.Keys, BannersSplit = config.BannersSplit,
+            NameMatchesConfirmed = config.NameMatchesConfirmed
         }, ["Keys"]);
     }
 
@@ -308,6 +311,7 @@ public sealed class ArtworkService : IArtworkProviderRegistry
         var albums = database.GetCollection<Album>("Albums");
         var tracks = database.GetCollection<Track>("Tracks");
         SplitBanners(artists);
+        ForgetLookedUpIds(artists);
 
         var kinds = active.SelectMany(a => a.Provider.Kinds).ToHashSet();
         var slots = ArtistSlots.Where(s => kinds.Contains(s.Kind)).ToArray();
@@ -334,6 +338,16 @@ public sealed class ArtworkService : IArtworkProviderRegistry
             var tagged = library.Where(a => a.AlbumArtists?.Count == 1 && a.MusicBrainzArtistIds?.Count == 1)
                 .Select(a => a.MusicBrainzArtistIds![0]).GroupBy(id => id).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
             var mbid = tagged ?? artist.MusicBrainzArtistId;
+            if (string.IsNullOrEmpty(mbid) && albumNames.Count == 0)
+            {
+                // No ID and no albums of their own (only on other artists' tracks): a match by name couldn't be
+                // checked against anything, and a common name would pick up someone else's art. Leave them alone.
+                artists.UpdateOne(f.Eq(a => a._id, artist._id), Builders<Artist>.Update
+                    .Set(a => a.ArtworkCheckedUtc, DateTime.UtcNow).Set(a => a.ArtworkCheckedKinds, checkedKinds),
+                    cancellationToken: CancellationToken.None);
+                lock (gate) processed++;
+                continue;
+            }
             if (mbid == null)
             {
                 try { mbid = await MusicBrainz.FindArtistIdAsync(Http, artist.Name, albumNames, token) ?? ""; }
@@ -590,6 +604,20 @@ public sealed class ArtworkService : IArtworkProviderRegistry
         }
         if (moved > 0) Serilog.Log.Information("Moved 16:9 banners for {Count} artists to landscape art", moved);
         lock (gate) { config.BannersSplit = true; Save(); }
+    }
+
+    /// <summary>
+    /// Artist IDs used to be accepted from MusicBrainz when only one artist had the name, without checking any albums.
+    /// Once, forget every stored artist ID so each is looked up again under the stricter rule. IDs from tags aren't
+    /// lost: they're read from the albums on every scan.
+    /// </summary>
+    private void ForgetLookedUpIds(IMongoCollection<Artist> artists)
+    {
+        lock (gate) if (config.NameMatchesConfirmed) return;
+        var f = Builders<Artist>.Filter;
+        var cleared = artists.UpdateMany(f.Ne(a => a.MusicBrainzArtistId, null), Builders<Artist>.Update.Unset(a => a.MusicBrainzArtistId));
+        if (cleared.ModifiedCount > 0) Serilog.Log.Information("Forgot {Count} looked-up MusicBrainz artist IDs", cleared.ModifiedCount);
+        lock (gate) { config.NameMatchesConfirmed = true; Save(); }
     }
 
     /// <summary>A stored file name inside its art folder; never a path that climbs out of it.</summary>
