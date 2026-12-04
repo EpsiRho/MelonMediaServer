@@ -70,6 +70,8 @@ namespace Melon.LocalClasses
             var missing = ids.Except(tracks.Select(t => t._id)).ToList();
             if (missing.Count > 0) throw new EditException(404, $"Track not found: {string.Join(", ", missing)}");
             if (edit.Name != null && tracks.Count > 1) throw new EditException(400, "A name can only be set on one track at a time.");
+            if (edit.Lyrics != null && tracks.Count > 1) throw new EditException(400, "Lyrics can only be set on one track at a time.");
+            if (edit.Lyrics != null) SaveLyrics(tracks[0], edit.Lyrics);
 
             var artists = edit.TrackArtists != null ? await ResolveArtists(edit.TrackArtists) : null;
             var touchedAlbums = new HashSet<string>(tracks.Select(t => t.Album?._id).Where(a => a != null)!);
@@ -135,6 +137,30 @@ namespace Melon.LocalClasses
             return album;
         }
 
+        /// <summary>
+        /// Writes a track's lyrics to its .lrc file (the one the scanner found, else "&lt;audio name&gt;.lrc" beside the
+        /// audio, which the next scan pairs with it). Empty text removes the file Melon would pair with the track.
+        /// </summary>
+        private static void SaveLyrics(Track track, string text)
+        {
+            var path = !string.IsNullOrEmpty(track.LyricsPath) ? track.LyricsPath : Path.ChangeExtension(track.Path, ".lrc");
+            try
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                    track.LyricsPath = "";
+                    return;
+                }
+                File.WriteAllText(path, text.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
+                track.LyricsPath = path;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new EditException(500, $"Couldn't write the lyrics file: {ex.Message}");
+            }
+        }
+
         // ---------------------------------------------------------------- albums
 
         public static Task<EditResult> EditAlbum(string id, AlbumEdit edit, string userId) => Exclusive(async () =>
@@ -154,6 +180,7 @@ namespace Melon.LocalClasses
                 tagsChanged = true;
             }
             if (edit.Ratings != null) album.Ratings = MergeUserStat(album.Ratings, edit.Ratings, userId);
+            if (edit.Variants != null) await SetVariants(album, edit.Variants);
 
             // The album's date and genres come from its tracks on every scan, so they're set on the tracks.
             if (HasDate(edit.ReleaseDate) || edit.AlbumGenres != null)
@@ -254,6 +281,21 @@ namespace Melon.LocalClasses
             return albumId;
         }
 
+        /// <summary>Replaces an album's variants, keeping the links two-way.</summary>
+        private static async Task SetVariants(Album album, List<DbLink> wanted)
+        {
+            var ids = wanted.Select(v => v._id).Where(v => !string.IsNullOrEmpty(v) && v != album._id).Distinct().ToList();
+            var found = await Albums.Find(Builders<Album>.Filter.In(a => a._id, ids)).ToListAsync();
+            if (found.Count != ids.Count) throw new EditException(404, "One or more variant albums weren't found.");
+            var before = (album.Variants ?? []).Select(v => v._id).ToHashSet();
+            var self = new DbLink(album);
+            foreach (var gone in before.Except(ids))
+                await Albums.UpdateOneAsync(a => a._id == gone, Builders<Album>.Update.PullFilter(a => a.Variants, l => l._id == album._id));
+            foreach (var other in found.Where(f => !(f.Variants ?? []).Any(v => v._id == album._id)))
+                await Albums.UpdateOneAsync(a => a._id == other._id, Builders<Album>.Update.Push(a => a.Variants, self));
+            album.Variants = found.Select(f => new DbLink(f)).ToList();
+        }
+
         // ---------------------------------------------------------------- artists
 
         /// <summary>Renaming to a name another artist already has merges this artist into that one.</summary>
@@ -289,6 +331,8 @@ namespace Melon.LocalClasses
             if (rename && edit.Name != null) artist.Name = edit.Name.Trim();
             if (edit.Bio != null) artist.Bio = edit.Bio;
             if (edit.Genres != null) artist.Genres = edit.Genres;
+            if (edit.ConnectedArtists != null)
+                artist.ConnectedArtists = (await ResolveArtists(edit.ConnectedArtists)).Where(a => a._id != id).Select(a => new DbLink(a)).DistinctBy(a => a._id).ToList();
             if (edit.Ratings != null) artist.Ratings = MergeUserStat(artist.Ratings, edit.Ratings, userId);
             await Artists.ReplaceOneAsync(a => a._id == id, artist);
         }

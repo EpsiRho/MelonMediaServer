@@ -118,6 +118,10 @@
         <li><code>Name</code>, <code>Position</code>, <code>Disc</code>, <code>Year</code>, <code>ReleaseDate</code>,
           <code>ISRC</code>, <code>MusicBrainzID</code>, <code>TrackGenres</code>, <code>Chapters</code>: set as sent.</li>
         <li>
+          <code>Lyrics</code>: plain or timed (LRC) text, saved to the track's <code>.lrc</code> file beside the audio
+          (created when there isn't one). An empty string removes it. One track at a time.
+        </li>
+        <li>
           <code>TrackArtists</code>: a list of <code>{ "_id": "..." }</code> or <code>{ "Name": "..." }</code>. A name
           uses the artist that already has it (ignoring case), or makes a new one.
         </li>
@@ -175,8 +179,10 @@
       <p>
         Edits an album. The body is an <code>AlbumEdit</code>: <code>Name</code>, <code>Bio</code>,
         <code>Publisher</code>, <code>ReleaseStatus</code>, <code>ReleaseType</code>, <code>ReleaseDate</code>,
-        <code>AlbumArtists</code>, <code>AlbumGenres</code> and <code>Ratings</code>, all optional.
-        <code>AlbumArtists</code> takes ids or names, the same as a track's artists.
+        <code>AlbumArtists</code>, <code>AlbumGenres</code>, <code>Variants</code> and <code>Ratings</code>, all optional.
+        <code>AlbumArtists</code> takes ids or names, the same as a track's artists. <code>Variants</code> is a list of
+        <code>{ "_id": "..." }</code> that replaces the album's variants; links stay two-way, so an album dropped from
+        the list stops listing this one too. Contributing artists aren't editable: they come from the tracks' artists.
       </p>
       <ul>
         <li>
@@ -210,7 +216,9 @@
       <h3 id="update-artist">Update Artist</h3>
       <p>
         Edits an artist. The body is an <code>ArtistEdit</code>: <code>Name</code>, <code>Bio</code>,
-        <code>Genres</code> and <code>Ratings</code>, all optional.
+        <code>Genres</code>, <code>ConnectedArtists</code> and <code>Ratings</code>, all optional.
+        <code>ConnectedArtists</code> takes ids or names and replaces the list; scans add back artists who share an
+        album.
       </p>
       <p>
         Renaming an artist to a name another artist already has merges this one into it (see

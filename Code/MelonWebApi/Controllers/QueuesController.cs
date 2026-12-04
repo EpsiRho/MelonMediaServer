@@ -933,7 +933,7 @@ namespace MelonWebApi.Controllers
                 return new ObjectResult("Queue Not Found") { StatusCode = 404 };
             }
 
-            if (queue.Owner != curId)
+            if (queue.Owner != curId && !User.IsInRole("Admin"))
             {
                 args.SendEvent("Invalid Auth", 401, Program.mWebApi);
                 return new ObjectResult("Invalid Auth") { StatusCode = 401 };
@@ -1079,9 +1079,18 @@ namespace MelonWebApi.Controllers
                 return new ObjectResult("Queue not found") { StatusCode = 404 };
             }
 
+            // Admins can moderate someone else's queue: rename it or delete it, but not change its
+            // contents or who it's shared with (that stays with the owner and editors).
+            bool moderating = User.IsInRole("Admin") && !oq.PublicEditing && oq.Owner != curId && oq.Editors?.Contains(curId) != true;
+            if (moderating && (editors?.Count > 0 || viewers?.Count > 0 || publicEditing != "" || publicViewing != ""))
+            {
+                args.SendEvent("Only the owner and editors can change sharing", 403, Program.mWebApi);
+                return new ObjectResult("Only the owner and editors can change sharing") { StatusCode = 403 };
+            }
+            if (moderating) { editors = null; viewers = null; }
             if (oq.PublicEditing == false)
             {
-                if (oq.Owner != curId && !oq.Editors.Contains(curId))
+                if (oq.Owner != curId && !oq.Editors.Contains(curId) && !moderating)
                 {
                     args.SendEvent("Invalid Auth", 401, Program.mWebApi);
                     return new ObjectResult("Invalid Auth") { StatusCode = 401 };

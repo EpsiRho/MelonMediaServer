@@ -202,7 +202,7 @@ namespace MelonWebApi.Controllers
                 return new ObjectResult("Playlist Not Found") { StatusCode = 404 };
             }
 
-            if (playlist.Owner != curId)
+            if (playlist.Owner != curId && !User.IsInRole("Admin"))
             {
                 args.SendEvent("Invalid Auth", 401, Program.mWebApi);
                 return new ObjectResult("Invalid Auth") { StatusCode = 401 };
@@ -258,9 +258,18 @@ namespace MelonWebApi.Controllers
                 }
                 var plst = playlists[0];
 
+                // Admins can moderate someone else's playlist: fix its name, description and tags, or delete it, but not its
+                // contents or who it's shared with (that stays with the owner and editors).
+                bool moderating = User.IsInRole("Admin") && !plst.PublicEditing && plst.Owner != curId && plst.Editors?.Contains(curId) != true;
+                if (moderating && (editors?.Count > 0 || viewers?.Count > 0 || publicEditing != "" || publicViewing != ""))
+                {
+                    args.SendEvent("Only the owner and editors can change sharing", 403, Program.mWebApi);
+                    return new ObjectResult("Only the owner and editors can change sharing") { StatusCode = 403 };
+                }
+                if (moderating) { editors = null; viewers = null; }
                 if (plst.PublicEditing == false)
                 {
-                    if (plst.Owner != curId && !plst.Editors.Contains(curId))
+                    if (plst.Owner != curId && !plst.Editors.Contains(curId) && !moderating)
                     {
                         args.SendEvent("Invalid Auth", 404, Program.mWebApi);
                         return new ObjectResult("Invalid Auth") { StatusCode = 401 };

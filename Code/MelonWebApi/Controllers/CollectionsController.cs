@@ -309,7 +309,7 @@ namespace MelonWebApi.Controllers
                 return new ObjectResult("Collection Not Found") { StatusCode = 404 };
             }
 
-            if (collection.Owner != curId)
+            if (collection.Owner != curId && !User.IsInRole("Admin"))
             {
                 args.SendEvent("Invalid Auth", 401, Program.mWebApi);
                 return new ObjectResult("Invalid Auth") { StatusCode = 401 };
@@ -382,9 +382,18 @@ namespace MelonWebApi.Controllers
                     return new ObjectResult("Collection not found") { StatusCode = 404 };
                 }
 
+                // Admins can moderate someone else's collection: fix its name, description and tags, or delete it, but not its
+                // contents or who it's shared with (that stays with the owner and editors).
+                bool moderating = User.IsInRole("Admin") && !collection.PublicEditing && collection.Owner != curId && collection.Editors?.Contains(curId) != true;
+                if (moderating && (editors?.Count > 0 || viewers?.Count > 0 || publicEditing != "" || publicViewing != ""))
+                {
+                    args.SendEvent("Only the owner and editors can change sharing", 403, Program.mWebApi);
+                    return new ObjectResult("Only the owner and editors can change sharing") { StatusCode = 403 };
+                }
+                if (moderating) { editors = null; viewers = null; }
                 if (collection.PublicEditing == false)
                 {
-                    if (collection.Owner != curId && !collection.Editors.Contains(curId))
+                    if (collection.Owner != curId && !collection.Editors.Contains(curId) && !moderating)
                     {
                         args.SendEvent("Invalid Auth", 401, Program.mWebApi);
                         return new ObjectResult("Invalid Auth") { StatusCode = 401 };

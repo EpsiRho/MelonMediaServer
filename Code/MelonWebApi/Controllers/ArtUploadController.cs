@@ -47,62 +47,8 @@ namespace MelonWebApi.Controllers
         [HttpPost("track-art")]
         [Consumes("multipart/form-data")]
         [UploadLimit(UploadKind.Artwork)]
-        public async Task<ObjectResult> UploadTrackArt(string id, IFormFile image)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/art/upload/track-art", curId, new Dictionary<string, object>()
-                {
-                    { "id", id }
-                });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var TracksCollection = mongoDatabase.GetCollection<Track>("Tracks");
-
-            var track = TracksCollection.Find(Builders<Track>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if(track == null)
-            {
-                args.SendEvent("Track not found", 404, Program.mWebApi);
-                return new ObjectResult("Track not found") { StatusCode = 404 };
-            }
-
-            ATL.Track file = null;
-            try
-            {
-                file = new ATL.Track(track.Path);
-            }
-            catch (Exception)
-            {
-                args.SendEvent("Track file not found", 404, Program.mWebApi);
-                return new ObjectResult("Track file not found") { StatusCode = 404 };
-            }
-
-            var (picture, error) = await ImageUpload.Read(image);
-            if (picture == null)
-            {
-                args.SendEvent(error, 400, Program.mWebApi);
-                return new ObjectResult(error) { StatusCode = 400 };
-            }
-
-            try
-            {
-                file.EmbeddedPictures.Add(ATL.PictureInfo.fromBinaryData(picture.Bytes));
-                file.Save();
-            }
-            catch (Exception)
-            {
-                args.SendEvent("Image error", 400, Program.mWebApi);
-                return new ObjectResult("Image error") { StatusCode = 400 };
-            }
-
-            track.TrackArtCount++;
-            TracksCollection.ReplaceOne(Builders<Track>.Filter.Eq(x => x._id, id), track);
-
-            args.SendEvent("Track art uploaded", 200, Program.mWebApi);
-            return new ObjectResult("Track art uploaded") { StatusCode = 200 };
-        }
+        public Task<ObjectResult> UploadTrackArt(string id, IFormFile image) =>
+            AddArt("track-art", ArtKind.Track, id, image, "Track art uploaded");
 
 
         /// <summary>
@@ -123,42 +69,8 @@ namespace MelonWebApi.Controllers
         [HttpPost("artist-pfp")]
         [Consumes("multipart/form-data")]
         [UploadLimit(UploadKind.Artwork)]
-        public async Task<ObjectResult> UploadArtistPfp(string id, IFormFile image)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/art/upload/artist-pfp", curId, new Dictionary<string, object>()
-                {
-                    { "id", id }
-                });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-
-            var artist = ArtistsCollection.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if (artist == null)
-            {
-                args.SendEvent("Artist not found", 404, Program.mWebApi);
-                return new ObjectResult("Artist not found") { StatusCode = 404 };
-            }
-
-            var (name, failed) = await SaveImage(image, "ArtistPfps", $"{artist._id}-{artist.ArtistPfpArtCount}", args);
-            if (failed != null) return failed;
-
-            if(artist.ArtistPfpPaths == null)
-            {
-                artist.ArtistPfpPaths = new List<string>();
-            }
-
-            artist.ArtistPfpPaths.Add(name);
-            artist.ArtistPfpArtCount++;
-            ArtistsCollection.ReplaceOne(Builders<Artist>.Filter.Eq(x => x._id, id), artist);
-
-            args.SendEvent("Artist pfp uploaded", 200, Program.mWebApi);
-            return new ObjectResult("Artist pfp uploaded") { StatusCode = 200 };
-        }
+        public Task<ObjectResult> UploadArtistPfp(string id, IFormFile image) =>
+            AddArt("artist-pfp", ArtKind.ArtistPfp, id, image, "Artist pfp uploaded");
 
         /// <summary>
         /// Uploads an artist banner for a specific artist.
@@ -178,42 +90,8 @@ namespace MelonWebApi.Controllers
         [HttpPost("artist-banner")]
         [Consumes("multipart/form-data")]
         [UploadLimit(UploadKind.Artwork)]
-        public async Task<ObjectResult> UploadArtistBanner(string id, IFormFile image)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/art/upload/artist-banner", curId, new Dictionary<string, object>()
-                {
-                    { "id", id }
-                });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-
-            var artist = ArtistsCollection.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if (artist == null)
-            {
-                args.SendEvent("Artist not found", 404, Program.mWebApi);
-                return new ObjectResult("Artist not found") { StatusCode = 404 };
-            }
-
-            var (name, failed) = await SaveImage(image, "ArtistBanners", $"{artist._id}-{artist.ArtistBannerArtCount}", args);
-            if (failed != null) return failed;
-
-            if (artist.ArtistBannerPaths == null)
-            {
-                artist.ArtistBannerPaths = new List<string>();
-            }
-
-            artist.ArtistBannerPaths.Add(name);
-            artist.ArtistBannerArtCount++;
-            ArtistsCollection.ReplaceOne(Builders<Artist>.Filter.Eq(x => x._id, id), artist);
-
-            args.SendEvent("Artist banner uploaded", 200, Program.mWebApi);
-            return new ObjectResult("Artist banner uploaded") { StatusCode = 200 };
-        }
+        public Task<ObjectResult> UploadArtistBanner(string id, IFormFile image) =>
+            AddArt("artist-banner", ArtKind.ArtistBanner, id, image, "Artist banner uploaded");
 
         /// <summary>
         /// Uploads a logo for a specific artist. Keep it on a transparent background: clients draw it over artwork in
@@ -233,7 +111,7 @@ namespace MelonWebApi.Controllers
         [Consumes("multipart/form-data")]
         [UploadLimit(UploadKind.Artwork)]
         public Task<ObjectResult> UploadArtistLogo(string id, IFormFile image) =>
-            AddArtistArt("artist-logo", "ArtistLogos", id, image, a => a.ArtistLogoPaths, a => a.ArtistLogoArtCount, "Artist logo uploaded");
+            AddArt("artist-logo", ArtKind.ArtistLogo, id, image, "Artist logo uploaded");
 
         /// <summary>
         /// Uploads a 16:9 background for a specific artist, for TVs and wide screens.
@@ -252,37 +130,38 @@ namespace MelonWebApi.Controllers
         [Consumes("multipart/form-data")]
         [UploadLimit(UploadKind.Artwork)]
         public Task<ObjectResult> UploadArtistLandscape(string id, IFormFile image) =>
-            AddArtistArt("artist-landscape", "ArtistLandscapes", id, image, a => a.ArtistLandscapePaths, a => a.ArtistLandscapeArtCount, "Artist background uploaded");
+            AddArt("artist-landscape", ArtKind.ArtistLandscape, id, image, "Artist background uploaded");
 
-        private async Task<ObjectResult> AddArtistArt(string route, string folder, string id, IFormFile image,
-            System.Linq.Expressions.Expression<Func<Artist, IEnumerable<string>>> paths, System.Linq.Expressions.Expression<Func<Artist, int>> count, string done)
+        /// <summary>
+        /// Adds a picture through <see cref="ArtStore"/>: files are named after their content, so a delete can't free a
+        /// name that a later upload would reuse for a different picture. The new picture's key is in the
+        /// <c>X-Art-Key</c> response header, ready for <c>api/art/default</c>.
+        /// </summary>
+        private async Task<ObjectResult> AddArt(string route, ArtKind kind, string id, IFormFile image, string done)
         {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
+            var curId = User.FindFirstValue(ClaimTypes.UserData);
             var args = new WebApiEventArgs($"api/art/upload/{route}", curId, new Dictionary<string, object>()
                 {
                     { "id", id }
                 });
-            var artists = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<Artist>("Artists");
-            if (!artists.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).Any())
+            var (picture, error) = await ImageUpload.Read(image);
+            if (picture == null)
             {
-                args.SendEvent("Artist not found", 404, Program.mWebApi);
-                return new ObjectResult("Artist not found") { StatusCode = 404 };
+                args.SendEvent(error, 400, Program.mWebApi);
+                return new ObjectResult(error) { StatusCode = 400 };
             }
-
-            // Unique names: a count-based name would reuse one freed by a delete while another entry still points at it.
-            var (name, failed) = await SaveImage(image, folder, $"{id}-{ObjectId.GenerateNewId()}", args);
-            if (failed != null) return failed;
-            var added = artists.UpdateOne(Builders<Artist>.Filter.Eq(x => x._id, id), Builders<Artist>.Update.Push(paths, name).Inc(count, 1));
-            if (added.MatchedCount == 0)
+            try
             {
-                try { System.IO.File.Delete(SafePath.Combine(Path.Combine(StateManager.melonPath, folder), name)); } catch (IOException) { }
-                args.SendEvent("Artist not found", 404, Program.mWebApi);
-                return new ObjectResult("Artist not found") { StatusCode = 404 };
+                var key = await ArtStore.Add(kind, id, picture);
+                Response.Headers["X-Art-Key"] = key;
+                args.SendEvent(done, 200, Program.mWebApi);
+                return new ObjectResult(done) { StatusCode = 200 };
             }
-            args.SendEvent(done, 200, Program.mWebApi);
-            return new ObjectResult(done) { StatusCode = 200 };
+            catch (ArtException ex)
+            {
+                args.SendEvent(ex.Message, ex.Status, Program.mWebApi);
+                return new ObjectResult(ex.Message) { StatusCode = ex.Status };
+            }
         }
 
         /// <summary>
@@ -303,42 +182,8 @@ namespace MelonWebApi.Controllers
         [HttpPost("album-art")]
         [Consumes("multipart/form-data")]
         [UploadLimit(UploadKind.Artwork)]
-        public async Task<ObjectResult> UploadAlbumArtwork(string id, IFormFile image)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/art/upload/album-art", curId, new Dictionary<string, object>()
-                {
-                    { "id", id }
-                });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var AlbumCollection = mongoDatabase.GetCollection<Album>("Albums");
-
-            var album = AlbumCollection.Find(Builders<Album>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if (album == null)
-            {
-                args.SendEvent("Album not found", 404, Program.mWebApi);
-                return new ObjectResult("Album not found") { StatusCode = 404 };
-            }
-
-            var (name, failed) = await SaveImage(image, "AlbumArts", $"{album._id}-{album.AlbumArtCount}", args);
-            if (failed != null) return failed;
-
-            if (album.AlbumArtPaths == null)
-            {
-                album.AlbumArtPaths = new List<string>();
-            }
-
-            album.AlbumArtPaths.Add(name);
-            album.AlbumArtCount++;
-            AlbumCollection.ReplaceOne(Builders<Album>.Filter.Eq(x => x._id, id), album);
-
-            args.SendEvent("Album artwork uploaded", 200, Program.mWebApi);
-            return new ObjectResult("Album artwork uploaded") { StatusCode = 200 };
-        }
+        public Task<ObjectResult> UploadAlbumArtwork(string id, IFormFile image) =>
+            AddArt("album-art", ArtKind.Album, id, image, "Album artwork uploaded");
 
         /// <summary>
         /// Uploads the artwork for a specific playlist, replaces the current one if any.

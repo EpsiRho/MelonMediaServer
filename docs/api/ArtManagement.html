@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="darkreader-lock" />
+    <title>Art Management API Docs</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.css">
+</head>
+
+<script>hljs.highlightAll();</script>
+
+
+<body>
+    <div class="container">
+    <div id="sidebar-placeholder"></div>
+    <div class="content">
+        <h1 id="art-management">Art Management</h1>
+        <p>Tracks, albums and artists can each have several pictures. The <code>ArtController</code> lists them, sets
+            the default everyone sees, and lets each user pick their own, which follows them to every client they sign
+            in to. Upload with <a href="/api/ArtUpload.html">Art Upload</a> and remove with
+            <a href="/api/ArtDeletion.html">Art Deletion</a>.</p>
+        <p>Servers with these endpoints list <code>art-keys</code>, <code>art-default</code> and
+            <code>art-user-default</code> in <code>/api/search/features</code>.</p>
+
+        <h2 id="kinds">Kinds</h2>
+        <p>Every endpoint takes a <code>kind</code>, the same names the upload, delete and download routes use:
+            <code>track-art</code>, <code>album-art</code>, <code>artist-pfp</code>, <code>artist-banner</code>,
+            <code>artist-logo</code> and <code>artist-landscape</code>.</p>
+
+        <h2 id="keys">Keys</h2>
+        <p>Each picture has a <strong>key</strong> that keeps naming it when other pictures are added or deleted
+            (positions shift; keys don't):</p>
+        <table>
+            <thead><tr><th>Key</th><th>Picture</th></tr></thead>
+            <tbody>
+                <tr><td><code>up:&lt;file&gt;</code></td><td>Uploaded art. New files are named after a hash of their content.</td></tr>
+                <tr><td><code>emb:&lt;hash&gt;</code></td><td>A picture embedded in an audio file.</td></tr>
+                <tr><td><code>folder:&lt;hash&gt;</code></td><td>A cover image beside an album's files (cover.jpg, folder.png...).</td></tr>
+                <tr><td><code>fetched</code></td><td>A cover the <a href="/Architecture/Artwork.html">artwork scan</a> found online.</td></tr>
+            </tbody>
+        </table>
+        <p>Any key downloads its picture: <code>/api/download/album-art?id=...&amp;key=...</code> (and the same for the
+            other kinds). Downloads without <code>key</code> or <code>index</code> send the signed-in user's own pick
+            when they have one, then the default. Pass the user's media token in <code>?jwt=</code> so the server knows
+            who is asking; art ETags follow the picture, so a changed pick shows on the next request.</p>
+
+        <hr>
+        <h3 id="list">List Artwork</h3>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>GET /api/art/list?kind=&amp;id=</code></li>
+            <li><strong>Authorization</strong>: Admin, User, Pass</li>
+        </ul>
+        <p>Every picture the item could show. Albums list their uploaded art first, then pictures embedded in their
+            tracks, folder covers, and a fetched cover.</p>
+        <pre><code class="lang-json">{
+  "kind": "album-art",
+  "id": "66bc99b8ab7ba419497e21af",
+  "defaultKey": "up:66bc99b8ab7ba419497e21af-3f9a1c2b7d4e5f60.jpeg",
+  "userKey": null,
+  "items": [
+    { "key": "up:66bc99b8ab7ba419497e21af-3f9a1c2b7d4e5f60.jpeg", "source": "uploaded", "index": 0,
+      "mime": "image/jpeg", "width": 1200, "height": 1200, "bytes": 284113,
+      "isDefault": true, "isUserPick": false, "canDelete": true },
+    { "key": "emb:9c0d7e11aa52b3f8", "source": "embedded", "trackId": "66bc99b8ab7ba419497e21b0",
+      "mime": "image/jpeg", "width": 600, "height": 600, "bytes": 71230,
+      "isDefault": false, "isUserPick": false, "canDelete": false }
+  ]
+}</code></pre>
+
+        <hr>
+        <h3 id="default">Set the Default</h3>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>POST /api/art/default?kind=&amp;id=&amp;key=</code> (or <code>index=</code>)</li>
+            <li><strong>Authorization</strong>: Admin</li>
+        </ul>
+        <p>Makes a picture the one everyone sees unless they picked their own. An album's embedded, folder or fetched
+            picture is copied into its uploaded art first, since that's the list an album's default points into.
+            Returns the new default's key. 404 when the item or picture isn't found.</p>
+
+        <hr>
+        <h3 id="user-default">Choose Your Own</h3>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>POST /api/art/user-default?kind=&amp;id=&amp;key=</code></li>
+            <li><strong>Authorization</strong>: Admin, User</li>
+        </ul>
+        <p>Sets the caller's own picture for an item. An empty <code>key</code> goes back to the default. Picks are
+            stored on the server (the <code>ArtChoices</code> collection), so every client shows them. When an admin
+            deletes a picture, picks of it are dropped.</p>
+        <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/art/user-default?kind=album-art&amp;id=66bc99b8ab7ba419497e21af&amp;key=emb:9c0d7e11aa52b3f8" \
+     -H "Authorization: Bearer &lt;JWT&gt;"</code></pre>
+
+    </div>
+    </div>
+    <script src="/sidebar.js"></script>
+</body>
