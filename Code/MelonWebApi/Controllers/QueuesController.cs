@@ -69,7 +69,7 @@ namespace MelonWebApi.Controllers
             foreach (var t in ids)
             {
                 Track track = fullTracks.Where(x => x._id == t).FirstOrDefault();
-                tracks.Add(track);
+                if (track != null) tracks.Add(track); // skip tracks no longer in the library
             }
 
             var preShuffleOrder = tracks.Where(x => x != null).Select(x => x._id).ToList();
@@ -354,7 +354,7 @@ namespace MelonWebApi.Controllers
                     foreach(var t in playlist.Tracks)
                     {
                         Track track = fTracks.Where(x => x._id == t._id).FirstOrDefault();
-                        tracks.Add(track);
+                        if (track != null) tracks.Add(track); // skip tracks no longer in the library
                     }
                 }
                 else
@@ -448,7 +448,7 @@ namespace MelonWebApi.Controllers
                     foreach(var t in collection.Tracks)
                     {
                         Track track = fTracks.Where(x => x._id == t._id).FirstOrDefault();
-                        tracks.Add(track);
+                        if (track != null) tracks.Add(track); // skip tracks no longer in the library
                     }
                 }
                 else
@@ -651,6 +651,7 @@ namespace MelonWebApi.Controllers
             foreach (var sTrack in tracks)
             {
                 ResponseTrack track = fullTracks.Where(x => x._id == sTrack._id).FirstOrDefault();
+                if (track == null) continue; // no longer in the library (trashed, or its file is gone)
 
                 // Check for null or empty collections to avoid exceptions
                 if (track.PlayCounts != null)
@@ -730,6 +731,7 @@ namespace MelonWebApi.Controllers
             foreach (var sTrack in tracks)
             {
                 ResponseTrack track = fullTracks.Where(x => x._id == sTrack._id).FirstOrDefault();
+                if (track == null) continue; // no longer in the library (trashed, or its file is gone)
 
                 // Check for null or empty collections to avoid exceptions
                 if (track.PlayCounts != null)
