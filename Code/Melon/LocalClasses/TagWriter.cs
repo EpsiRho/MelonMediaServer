@@ -147,11 +147,19 @@ namespace Melon.LocalClasses
                 SetField(file, "RELEASETYPE", ["MusicBrainz Album Type"], album.ReleaseType ?? "");
             }
 
-            if (file.Chapters != null && track.Chapters != null && track.Chapters.Count > 0)
+            // The database is what the admin last saved, so an empty list clears the file's chapters too (a scan keeps the
+            // database's chapters when the file has none, never the other way round). Each chapter runs until the next.
+            if (file.Chapters != null && track.Chapters != null && (track.Chapters.Count > 0 || file.Chapters.Count > 0))
             {
+                var sorted = track.Chapters.OrderBy(c => c.Timestamp).ToList();
+                uint end = (uint)Math.Max(0, file.DurationMs);
                 file.Chapters.Clear();
-                foreach (var c in track.Chapters)
-                    file.Chapters.Add(new ATL.ChapterInfo { Title = c.Title, Subtitle = c.Description, StartTime = (uint)c.Timestamp.TotalMilliseconds });
+                for (int i = 0; i < sorted.Count; i++)
+                {
+                    uint start = (uint)sorted[i].Timestamp.TotalMilliseconds;
+                    uint stop = i + 1 < sorted.Count ? (uint)sorted[i + 1].Timestamp.TotalMilliseconds : Math.Max(end, start);
+                    file.Chapters.Add(new ATL.ChapterInfo { Title = sorted[i].Title, Subtitle = sorted[i].Description, StartTime = start, EndTime = stop });
+                }
             }
         }
 

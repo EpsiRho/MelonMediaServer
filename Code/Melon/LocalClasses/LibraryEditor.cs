@@ -72,6 +72,9 @@ namespace Melon.LocalClasses
             if (edit.Name != null && tracks.Count > 1) throw new EditException(400, "A name can only be set on one track at a time.");
             if (edit.Lyrics != null && tracks.Count > 1) throw new EditException(400, "Lyrics can only be set on one track at a time.");
             if (edit.Lyrics != null) SaveLyrics(tracks[0], edit.Lyrics);
+            if (edit.NextTrack != null && tracks.Count > 1) throw new EditException(400, "A track link can only be set on one track at a time.");
+            string? next = edit.NextTrack != null ? await ResolveNextTrack(tracks[0], edit.NextTrack) : null;
+            var chapters = edit.Chapters != null ? NormalizeChapters(edit.Chapters) : null;
 
             var artists = edit.TrackArtists != null ? await ResolveArtists(edit.TrackArtists) : null;
             var touchedAlbums = new HashSet<string>(tracks.Select(t => t.Album?._id).Where(a => a != null)!);
@@ -92,7 +95,8 @@ namespace Melon.LocalClasses
                 if (edit.ISRC != null) t.ISRC = edit.ISRC;
                 if (edit.MusicBrainzID != null) t.MusicBrainzID = edit.MusicBrainzID;
                 if (edit.TrackGenres != null) t.TrackGenres = edit.TrackGenres;
-                if (edit.Chapters != null) t.Chapters = edit.Chapters;
+                if (chapters != null) t.Chapters = chapters;
+                if (next != null) t.nextTrack = next;
                 if (artists != null) t.TrackArtists = artists.Select(a => new DbLink(a)).ToList();
                 if (target != null) t.Album = new DbLink(target);
                 if (edit.Ratings != null) t.Ratings = MergeUserStat(t.Ratings, edit.Ratings, userId);
@@ -107,6 +111,38 @@ namespace Melon.LocalClasses
             var record = NewEdit(tracks.Count == 1 ? $"Edit track \"{tracks[0].Name}\"" : $"Edit {tracks.Count} tracks", userId);
             return Finish(record, tagsChanged ? tracks : [], target?._id ?? tracks[0]._id, "Tracks updated.");
         });
+
+        /// <summary>
+        /// Checks a track link: "" removes it, otherwise it names another track that exists. A link straight back to
+        /// this track (A plays after B plays after A) is refused, since shuffling couldn't place the two.
+        /// </summary>
+        private static async Task<string> ResolveNextTrack(Track track, string nextId)
+        {
+            nextId = nextId.Trim();
+            if (nextId == "") return "";
+            if (nextId == track._id) throw new EditException(400, "A track can't be linked to itself.");
+            var next = await Tracks.Find(t => t._id == nextId).Project(t => new { t._id, t.nextTrack }).FirstOrDefaultAsync()
+                       ?? throw new EditException(404, "Linked track not found.");
+            if (next.nextTrack == track._id) throw new EditException(400, "That track already plays before this one.");
+            return nextId;
+        }
+
+        /// <summary>Chapters as they're stored: in time order, each with an id, no negative times or null lists.</summary>
+        private static List<Chapter> NormalizeChapters(List<Chapter> chapters)
+        {
+            if (chapters.Count > 1000) throw new EditException(400, "A track can have at most 1000 chapters.");
+            if (chapters.Any(c => c == null || c.Timestamp < TimeSpan.Zero)) throw new EditException(400, "Chapter timestamps must be 0 or later.");
+            return chapters.OrderBy(c => c.Timestamp).Select(c => new Chapter
+            {
+                _id = string.IsNullOrEmpty(c._id) ? ObjectId.GenerateNewId().ToString() : c._id,
+                Title = c.Title ?? "",
+                Description = c.Description ?? "",
+                Timestamp = c.Timestamp,
+                Tracks = c.Tracks ?? [],
+                Albums = c.Albums ?? [],
+                Artists = c.Artists ?? [],
+            }).ToList();
+        }
 
         /// <summary>
         /// The album a track is being moved to: by id, or by name (an album of that name by the track's current album

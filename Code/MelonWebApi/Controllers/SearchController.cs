@@ -33,11 +33,12 @@ namespace MelonWebApi.Controllers
         /// "art-default": api/art/default. "art-user-default": api/art/user-default, honored by art downloads made with
         /// the user's token. "album-art-delete": api/art/delete/album-art. "mix-moderation": admins can rename, describe,
         /// tag and delete other users' playlists, collections and queues. "lyrics-edit": Lyrics on api/update/track.
-        /// "edit-links": Variants on api/update/album and ConnectedArtists on api/update/artist.
+        /// "edit-links": Variants on api/update/album and ConnectedArtists on api/update/artist. "track-links": NextTrack
+        /// on api/update/track (and chapters through Chapters there, sorted and given ids).
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("features")]
-        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist", "queue-last-listen", "rating-sort", "search-total", "artist-partial-edit", "playlist-import-id", "mix-details", "mix-library", "playlist-find", "mix-art", "art-keys", "art-default", "art-user-default", "album-art-delete", "mix-moderation", "lyrics-edit", "edit-links" }) { StatusCode = 200 };
+        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist", "queue-last-listen", "rating-sort", "search-total", "artist-partial-edit", "playlist-import-id", "mix-details", "mix-library", "playlist-find", "mix-art", "art-keys", "art-default", "art-user-default", "album-art-delete", "mix-moderation", "lyrics-edit", "edit-links", "track-links" }) { StatusCode = 200 };
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("tracks")]
