@@ -496,7 +496,12 @@ namespace MelonWebApi.Controllers
                 }
             }
 
-            var tracks = playlist.Tracks.Take(new Range(page * count, (page * count) + count));
+            // A playlist can point at tracks that are no longer in the library (waiting in the trash, or removed by a
+            // scan because the file is gone). Page over the ones that still exist, so a missing track doesn't fail the
+            // whole page and pages stay full until the real end.
+            var present = new HashSet<string>(TracksCollection.Find(Builders<Track>.Filter.In(x => x._id, playlist.Tracks.Select(x => x._id)))
+                                                              .Project(x => x._id).ToList());
+            var tracks = playlist.Tracks.Where(x => present.Contains(x._id)).Take(new Range(page * count, (page * count) + count)).ToList();
 
             var trackProjection = Builders<Track>.Projection.Exclude(x => x.Path)
                                                             .Exclude(x => x.LyricsPath);
@@ -511,6 +516,7 @@ namespace MelonWebApi.Controllers
             foreach (var sTrack in tracks)
             {
                 ResponseTrack track = fullTracks.Where(x => x._id == sTrack._id).FirstOrDefault();
+                if (track == null) continue; // deleted between the two lookups
 
                 // Check for null or empty collections to avoid exceptions
                 if (track.PlayCounts != null)
