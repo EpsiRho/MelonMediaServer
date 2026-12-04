@@ -53,6 +53,20 @@ namespace MelonWebApi.Controllers
             Run("api/art/list", new() { { "kind", kind }, { "id", id } }, () =>
                 Task.FromResult<IActionResult>(Ok(ArtStore.List(ArtStore.Parse(kind), id, UserId))));
 
+        /// <summary>Every picture the caller picked for themselves, across all items.</summary>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin, User, Pass
+        ///
+        /// Lets a client ask for each picked picture by its <c>key</c>, so its art URLs carry no token and stay the
+        /// same from launch to launch (and stay cacheable). Clients load it once per session and again after a change.
+        /// </remarks>
+        /// <response code="200">A list of <see cref="ArtPick"/>.</response>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("user-picks")]
+        public Task<IActionResult> UserPicks() =>
+            Run("api/art/user-picks", new(), () => Task.FromResult<IActionResult>(Ok(ArtStore.UserPicks(UserId))));
+
         /// <summary>Makes a picture the default everyone sees (unless they picked their own).</summary>
         /// <param name="kind">track-art, album-art, artist-pfp, artist-banner, artist-logo or artist-landscape.</param>
         /// <param name="id">The track, album or artist.</param>
