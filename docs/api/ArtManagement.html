@@ -95,6 +95,22 @@
         <pre><code class="lang-bash">curl -X POST "https://your-melon-server.com/api/art/user-default?kind=album-art&amp;id=66bc99b8ab7ba419497e21af&amp;key=emb:9c0d7e11aa52b3f8" \
      -H "Authorization: Bearer &lt;JWT&gt;"</code></pre>
 
+        <hr>
+        <h3 id="user-picks">List Your Picks</h3>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>GET /api/art/user-picks</code></li>
+            <li><strong>Authorization</strong>: Admin, User, Pass</li>
+        </ul>
+        <p>Every picture the caller picked for themselves, as a list of <code>{ kind, id, key }</code>. A client can
+            then ask for each picked picture by its <code>key</code> (<code>/api/download/album-art?id=&amp;key=</code>),
+            which needs no token, so its image URLs stay the same between launches and caches keep working. Servers
+            with this endpoint list <code>art-user-picks</code> in <code>/api/search/features</code>.</p>
+        <pre><code class="lang-bash">curl "https://your-melon-server.com/api/art/user-picks" \
+     -H "Authorization: Bearer &lt;JWT&gt;"</code></pre>
+        <pre><code class="lang-json">[
+  { "kind": "album-art", "id": "66bc99b8ab7ba419497e21af", "key": "emb:9c0d7e11aa52b3f8" }
+]</code></pre>
+
     </div>
     </div>
     <script src="/sidebar.js"></script>
