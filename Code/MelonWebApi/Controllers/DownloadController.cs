@@ -282,8 +282,18 @@ namespace MelonWebApi.Controllers
         /// Sends artwork as is, or with <paramref name="size"/> &gt; 0 fitted within size×size pixels (cached; see
         /// <see cref="Services.ArtResizer"/>) so clients showing small cards don't download multi-megabyte originals.
         /// </summary>
+        /// <summary>
+        /// Sends a picture, fitted to <paramref name="size"/>, tagged with an ETag made from the picture's own bytes.
+        /// Clients must revalidate before reusing a copy (no-cache), and a matching If-None-Match gets a bodiless 304.
+        /// Because the tag follows the content, every way art can change (an upload, a delete, a new default, a
+        /// replaced file, a folder cover, the artwork scan) shows up to clients without each one having to say so.
+        /// </summary>
         private async Task<IActionResult> Art(byte[] bytes, string mime, int size)
         {
+            var etag = Services.ArtTags.For(bytes, size);
+            Response.Headers.CacheControl = "private, no-cache";
+            Response.Headers.ETag = etag.ToString();
+            if (Services.ArtTags.Matches(Request, etag)) return StatusCode(StatusCodes.Status304NotModified);
             var (data, type) = await Services.ArtResizer.Fit(bytes, mime, size);
             return File(data, type);
         }
