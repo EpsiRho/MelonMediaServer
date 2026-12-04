@@ -426,12 +426,14 @@ internal static class ArtStore
         try { await File.WriteAllBytesAsync(SafePath.Combine(dir, name), image.Bytes); }
         catch (Exception) { throw new ArtException(400, "Image error"); }
 
+        // The whole list is written rather than pushed to: older documents hold null in these fields, which $push refuses.
+        var paths = new List<string>(up.Paths) { name };
         if (kind == ArtKind.Album)
-            await Albums.UpdateOneAsync(a => a._id == id, Builders<Album>.Update.Push(a => a.AlbumArtPaths, name).Inc(a => a.AlbumArtCount, 1));
+            await Albums.UpdateOneAsync(a => a._id == id, Builders<Album>.Update.Set(a => a.AlbumArtPaths, paths).Set(a => a.AlbumArtCount, paths.Count));
         else
         {
             var slot = ArtistSlots[kind];
-            await Artists.UpdateOneAsync(a => a._id == id, Builders<Artist>.Update.Push(((MemberExpression)slot.Paths.Body).Member.Name, name).Inc(slot.Count, 1));
+            await Artists.UpdateOneAsync(a => a._id == id, Builders<Artist>.Update.Set(slot.Paths, paths).Set(slot.Count, paths.Count));
         }
         return $"up:{name}";
     });
@@ -533,8 +535,8 @@ internal static class ArtStore
                 var dir = Path.Combine(StateManager.melonPath, "AlbumArts");
                 Directory.CreateDirectory(dir);
                 await File.WriteAllBytesAsync(SafePath.Combine(dir, name), pic.Bytes);
-                await Albums.UpdateOneAsync(a => a._id == id, Builders<Album>.Update.Push(a => a.AlbumArtPaths, name).Inc(a => a.AlbumArtCount, 1));
-                paths.Add(name);
+                paths = new List<string>(paths) { name };
+                await Albums.UpdateOneAsync(a => a._id == id, Builders<Album>.Update.Set(a => a.AlbumArtPaths, paths).Set(a => a.AlbumArtCount, paths.Count));
             }
             pos = paths.IndexOf(name);
         }
