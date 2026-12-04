@@ -16,6 +16,11 @@ namespace Melon.Models
         public List<string>? TrackGenres { get; set; }
         public List<Chapter>? Chapters { get; set; }
         /// <summary>
+        /// The track's lyrics, plain or timed (LRC), saved to its .lrc file beside the audio (created when there isn't
+        /// one). An empty string removes them. One track at a time.
+        /// </summary>
+        public string? Lyrics { get; set; }
+        /// <summary>
         /// Move the track to this album: by <c>_id</c>, or by <c>Name</c> (an album by that name and the track's album
         /// artists, created if there isn't one).
         /// </summary>
@@ -46,6 +51,11 @@ namespace Melon.Models
         public List<DbLink>? AlbumArtists { get; set; }
         /// <summary>Sets the genres of every track on the album (album genres come from the tracks).</summary>
         public List<string>? AlbumGenres { get; set; }
+        /// <summary>
+        /// The other albums that are the same release (another rip, format or quality), by <c>_id</c>. Replaces the list;
+        /// links are kept on both sides, so an album dropped here stops listing this one too.
+        /// </summary>
+        public List<DbLink>? Variants { get; set; }
         /// <summary>Only the calling user's entry is applied.</summary>
         public List<UserStat>? Ratings { get; set; }
     }
@@ -56,6 +66,11 @@ namespace Melon.Models
         public string? Name { get; set; }
         public string? Bio { get; set; }
         public List<string>? Genres { get; set; }
+        /// <summary>
+        /// Related artists, each by <c>_id</c> or <c>Name</c>. Replaces the list. Scans add artists who share an album
+        /// back, so this is for adding links and removing stray ones.
+        /// </summary>
+        public List<DbLink>? ConnectedArtists { get; set; }
         /// <summary>Only the calling user's entry is applied.</summary>
         public List<UserStat>? Ratings { get; set; }
     }

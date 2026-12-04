@@ -29,6 +29,10 @@
         <p>All routes within the <code>ArtDeleteController</code> are prefixed by <code>/api/art/delete</code>.</p>
         <hr>
         <h3 id="summary-of-endpoints">Summary of Endpoints</h3>
+        <p>Track, album and artist art can be deleted by <strong>key</strong> (from
+            <a href="/api/ArtManagement.html#list">/api/art/list</a>) instead of <code>pos</code>. A key keeps naming the
+            same picture when others are deleted, while positions shift. The default keeps pointing at the same picture,
+            and deleting the default falls back to the first. Pass one of <code>key</code> or <code>pos</code>.</p>
         <table>
             <thead>
                 <tr>
@@ -43,6 +47,12 @@
                     <td><code>/api/art/delete/track-art</code></td>
                     <td>POST</td>
                     <td>Deletes the artwork associated with a specific track.</td>
+                    <td>Admin</td>
+                </tr>
+                <tr>
+                    <td><code>/api/art/delete/album-art</code></td>
+                    <td>POST</td>
+                    <td>Deletes an uploaded album artwork.</td>
                     <td>Admin</td>
                 </tr>
                 <tr>
@@ -102,7 +112,8 @@
         <p><strong>Parameters</strong>:</p>
         <ul>
             <li><strong>id</strong> (string, required): The unique identifier of the track.</li>
-            <li><strong>pos</strong> (int, required): The position of the artwork to be deleted (starting at 0).</li>
+            <li><strong>pos</strong> (int, optional): The position of the artwork to be deleted (starting at 0).</li>
+            <li><strong>key</strong> (string, optional): The artwork\'s key from <code>/api/art/list</code>.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
@@ -129,8 +140,9 @@
         <p><strong>Parameters</strong>:</p>
         <ul>
             <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
-            <li><strong>pos</strong> (int, required): The position of the profile picture to be deleted (starting at 0).
+            <li><strong>pos</strong> (int, optional): The position of the profile picture to be deleted (starting at 0).
             </li>
+            <li><strong>key</strong> (string, optional): The artwork\'s key from <code>/api/art/list</code>.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>
@@ -157,8 +169,9 @@
         <p><strong>Parameters</strong>:</p>
         <ul>
             <li><strong>id</strong> (string, required): The unique identifier of the artist.</li>
-            <li><strong>pos</strong> (int, required): The position of the banner artwork to be deleted (starting at 0).
+            <li><strong>pos</strong> (int, optional): The position of the banner artwork to be deleted (starting at 0).
             </li>
+            <li><strong>key</strong> (string, optional): The artwork\'s key from <code>/api/art/list</code>.</li>
         </ul>
         <p><strong>Responses</strong>:</p>
         <ul>

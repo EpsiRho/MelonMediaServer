@@ -289,228 +289,23 @@ namespace MelonWebApi.Controllers
         }
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("track-art")]
-        public async Task<IActionResult> DownloadTrackArt(string id, int index = -1, int size = 0)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/download/track-art", curId, new Dictionary<string, object>()
-            {
-                { "id", id },
-                { "index", index }
-            });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var TCollection = mongoDatabase.GetCollection<Track>("Tracks");
-
-            var tFilter = Builders<Track>.Filter.Eq(x => x._id, id);
-            var track = TCollection.Find(tFilter).FirstOrDefault();
-
-
-            ATL.Track file = null;
-            try
-            {
-                file = new ATL.Track(track.Path);
-                index = index == -1 ? track.TrackArtDefault : index;
-                var pic = file.EmbeddedPictures[index];
-                args.SendEvent("Track artwork sent", 200, Program.mWebApi);
-                return await Art(pic.PictureData, pic.MimeType, size);
-            }
-            catch(Exception)
-            {
-                args.SendEvent("Default artwork sent", 200, Program.mWebApi);
-                return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
-            }
-            
-        }
+        public Task<IActionResult> DownloadTrackArt(string id, int index = -1, int size = 0, string key = "") =>
+            LibraryArt("track-art", Services.ArtKind.Track, id, index, key, size, fallback: true);
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("album-art")]
-        public async Task<IActionResult> DownloadAlbumArt(string id, int index = -1, int size = 0)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/download/album-art", curId, new Dictionary<string, object>()
-            {
-                { "id", id },
-                { "index", index }
-            });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var TCollection = mongoDatabase.GetCollection<Track>("Tracks");
-            var ACollection = mongoDatabase.GetCollection<Album>("Albums");
-
-            var aFilter = Builders<Album>.Filter.Eq(x => x._id, id);
-            var album = ACollection.Find(aFilter).FirstOrDefault();
-
-            if(album == null)
-            {
-                args.SendEvent("Default artwork sent", 000, Program.mWebApi);
-                return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
-            }
-
-            // If Album has uploaded art, use index to get it.
-            if(album.AlbumArtCount >= 1)
-            {
-                try
-                {
-                    index = index == -1 ? album.AlbumArtDefault : index;
-                    FileStream file = new FileStream(Services.SafePath.Combine($"{StateManager.melonPath}/AlbumArts", album.AlbumArtPaths[index]), FileMode.Open, FileAccess.Read);
-                    byte[] bytes = new byte[file.Length];
-                    file.Read(bytes, 0, (int)file.Length);
-                    args.SendEvent("Album artwork sent", 200, Program.mWebApi);
-                    file.Dispose();
-                    var mime = album.AlbumArtPaths[index].Split(".")[1];
-                    return await Art(bytes, $"image/{mime}", size);
-                }
-                catch (Exception)
-                {
-                    Serilog.Log.Error($"[MWAPI] ({DateTime.Now}) Album artwork should have override on <{album._id}> with index <{index}> and album artwork count <{album.AlbumArtCount}>");
-                }
-            }
-
-            // Otherwise, the first track (in disc/track order) with embedded art, using index on that track
-            var filter = Builders<Track>.Filter.Eq(x => x.Album._id, album._id);
-            var trackDocs = TCollection.Find(filter).SortBy(track => track.Disc).ThenBy(track => track.Position).ToList();
-
-            foreach (var track in trackDocs)
-            {
-                try
-                {
-                    var file = new ATL.Track(track.Path);
-                    var pictures = file.EmbeddedPictures;
-                    if (pictures == null || pictures.Count == 0)
-                    {
-                        continue;
-                    }
-                    // Each track gets its own index: one track's default used to leak into the next and miss its art.
-                    int pick = index == -1 ? track.TrackArtDefault : index;
-                    if (pick < 0 || pick >= pictures.Count) pick = 0;
-                    var pic = pictures[pick];
-                    args.SendEvent("Album artwork sent", 200, Program.mWebApi);
-                    return await Art(pic.PictureData, pic.MimeType, size);
-                }
-                catch (Exception)
-                {
-
-                }
-            }
-
-            // No embedded art anywhere: a cover image next to the files ("cover.jpg", "folder.png", ...), as most rips have.
-            foreach (var dir in trackDocs.Select(t => Path.GetDirectoryName(t.Path)).Where(d => !string.IsNullOrEmpty(d)).Distinct())
-            {
-                var cover = FolderCover(dir);
-                if (cover == null) continue;
-                try
-                {
-                    var bytes = await System.IO.File.ReadAllBytesAsync(cover);
-                    var ext = Path.GetExtension(cover).TrimStart('.').ToLowerInvariant();
-                    args.SendEvent("Album folder artwork sent", 200, Program.mWebApi);
-                    return await Art(bytes, ext == "jpg" ? "image/jpeg" : $"image/{ext}", size);
-                }
-                catch (Exception)
-                {
-
-                }
-            }
-
-            // Nothing of its own: a cover the artwork scan found online.
-            if (!string.IsNullOrEmpty(album.FetchedArtPath))
-            {
-                try
-                {
-                    var bytes = await System.IO.File.ReadAllBytesAsync(Services.SafePath.Combine($"{StateManager.melonPath}/AlbumArts", album.FetchedArtPath));
-                    args.SendEvent("Album fetched artwork sent", 200, Program.mWebApi);
-                    return await Art(bytes, $"image/{Path.GetExtension(album.FetchedArtPath).TrimStart('.')}", size);
-                }
-                catch (Exception)
-                {
-
-                }
-            }
-
-            args.SendEvent("Default artwork sent", 200, Program.mWebApi);
-            return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
-        }
+        public Task<IActionResult> DownloadAlbumArt(string id, int index = -1, int size = 0, string key = "") =>
+            LibraryArt("album-art", Services.ArtKind.Album, id, index, key, size, fallback: true);
 
         /// <summary>The usual cover image in a folder; see <see cref="ArtImages.FolderCover"/>.</summary>
         internal static string FolderCover(string dir) => ArtImages.FolderCover(dir);
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-pfp")]
-        public async Task<IActionResult> DownloadArtistPfp(string id, int index = -1, int size = 0)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/download/artist-pfp", curId, new Dictionary<string, object>()
-            {
-                { "id", id },
-                { "index", index }
-            });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var ACollection = mongoDatabase.GetCollection<Artist>("Artists");
-
-            try
-            {
-                var aFilter = Builders<Artist>.Filter.Eq(x => x._id, id);
-                var artist = ACollection.Find(aFilter).FirstOrDefault();
-
-                index = index == -1 ? artist.ArtistPfpDefault : index;
-                FileStream file = new FileStream(Services.SafePath.Combine($"{StateManager.melonPath}/ArtistPfps", artist.ArtistPfpPaths[index]), FileMode.Open, FileAccess.Read);
-                byte[] bytes = new byte[file.Length];
-                file.Read(bytes, 0, (int)file.Length);
-                args.SendEvent("Artist pfp sent", 200, Program.mWebApi);
-                file.Dispose();
-                var mime = artist.ArtistPfpPaths[index].Split(".")[1];
-                return await Art(bytes, $"image/{mime}", size);
-            }
-            catch (Exception)
-            {
-                args.SendEvent("Default artwork sent", 200, Program.mWebApi);
-                return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
-            }
-        }
+        public Task<IActionResult> DownloadArtistPfp(string id, int index = -1, int size = 0, string key = "") =>
+            LibraryArt("artist-pfp", Services.ArtKind.ArtistPfp, id, index, key, size, fallback: true);
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-banner")]
-        public async Task<IActionResult> DownloadArtistBanner(string id, int index = -1, int size = 0)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/download/artist-banner", curId, new Dictionary<string, object>()
-            {
-                { "id", id },
-                { "index", index }
-            });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var ACollection = mongoDatabase.GetCollection<Artist>("Artists");
-
-            try
-            {
-                var aFilter = Builders<Artist>.Filter.Eq(x => x._id, id);
-                var artist = ACollection.Find(aFilter).FirstOrDefault();
-
-                index = index == -1 ? artist.ArtistBannerArtDefault : index;
-                FileStream file = new FileStream(Services.SafePath.Combine($"{StateManager.melonPath}/ArtistBanners", artist.ArtistBannerPaths[index]), FileMode.Open, FileAccess.Read);
-                byte[] bytes = new byte[file.Length];
-                file.Read(bytes, 0, (int)file.Length);
-                args.SendEvent("Artist banner sent", 200, Program.mWebApi);
-                file.Dispose();
-                var mime = artist.ArtistBannerPaths[index].Split(".")[1];
-                return await Art(bytes, $"image/{mime}", size);
-            }
-            catch (Exception)
-            {
-                args.SendEvent("Default artwork sent", 200, Program.mWebApi);
-                return await Art(StateManager.GetDefaultImage(), "image/jpeg", size);
-            }
-        }
+        public Task<IActionResult> DownloadArtistBanner(string id, int index = -1, int size = 0, string key = "") =>
+            LibraryArt("artist-banner", Services.ArtKind.ArtistBanner, id, index, key, size, fallback: true);
         /// <summary>
         /// An artist's logo, on a transparent background, fitted within size×size when <paramref name="size"/> is set.
         /// 404 when the artist has no logo, so clients can show the name as text instead.
@@ -520,8 +315,8 @@ namespace MelonWebApi.Controllers
         /// <param name="size">The largest width or height to send, or 0 for the original.</param>
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-logo")]
-        public Task<IActionResult> DownloadArtistLogo(string id, int index = -1, int size = 0) =>
-            ArtistArt("artist-logo", "ArtistLogos", id, index, size, a => (a.ArtistLogoPaths, a.ArtistLogoDefault), fallback: false);
+        public Task<IActionResult> DownloadArtistLogo(string id, int index = -1, int size = 0, string key = "") =>
+            LibraryArt("artist-logo", Services.ArtKind.ArtistLogo, id, index, key, size, fallback: false);
 
         /// <summary>
         /// An artist's 16:9 background, for TVs and wide screens, fitted within size×size when <paramref name="size"/> is
@@ -532,41 +327,35 @@ namespace MelonWebApi.Controllers
         /// <param name="size">The largest width or height to send, or 0 for the original.</param>
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-landscape")]
-        public Task<IActionResult> DownloadArtistLandscape(string id, int index = -1, int size = 0) =>
-            ArtistArt("artist-landscape", "ArtistLandscapes", id, index, size, a => (a.ArtistLandscapePaths, a.ArtistLandscapeDefault), fallback: true);
+        public Task<IActionResult> DownloadArtistLandscape(string id, int index = -1, int size = 0, string key = "") =>
+            LibraryArt("artist-landscape", Services.ArtKind.ArtistLandscape, id, index, key, size, fallback: true);
 
-        private async Task<IActionResult> ArtistArt(string route, string folder, string id, int index, int size,
-            Func<Artist, (List<string> Paths, int Selected)> pick, bool fallback)
+        /// <summary>
+        /// Track, album and artist art, found by <see cref="Services.ArtStore.Serve"/>: the picture <paramref name="key"/>
+        /// names, else the one at <paramref name="index"/>, else the signed-in user's own pick, else the default.
+        /// Melon's default artwork when there's none, or 404 when <paramref name="fallback"/> is off (logos, so clients
+        /// can show the name as text).
+        /// </summary>
+        private async Task<IActionResult> LibraryArt(string route, Services.ArtKind kind, string id, int index, string key, int size, bool fallback)
         {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
+            var curId = User.FindFirstValue(ClaimTypes.UserData);
             var args = new WebApiEventArgs($"api/download/{route}", curId, new Dictionary<string, object>()
             {
                 { "id", id },
-                { "index", index }
+                { "index", index },
+                { "key", key }
             });
-            var artists = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<Artist>("Artists");
-            var artist = artists.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            var (paths, selected) = artist == null ? (null, 0) : pick(artist);
-            if (index == -1) index = selected;
-            if (paths != null && index >= 0 && index < paths.Count)
+            Services.ArtStore.Picture picture = null;
+            try { picture = Services.ArtStore.Serve(kind, id, index, key, curId); }
+            catch (Exception ex) { Serilog.Log.Error(ex, "[MWAPI] Couldn't read {Route} for {Id}", route, id); }
+            if (picture != null)
             {
-                try
-                {
-                    var name = paths[index];
-                    var bytes = await System.IO.File.ReadAllBytesAsync(Services.SafePath.Combine($"{StateManager.melonPath}/{folder}", name));
-                    args.SendEvent("Artist artwork sent", 200, Program.mWebApi);
-                    return await Art(bytes, $"image/{Path.GetExtension(name).TrimStart('.')}", size);
-                }
-                catch (Exception)
-                {
-
-                }
+                args.SendEvent("Artwork sent", 200, Program.mWebApi);
+                return await Art(picture.Bytes, picture.Mime, size);
             }
             if (!fallback)
             {
-                args.SendEvent("No artist artwork", 404, Program.mWebApi);
+                args.SendEvent("No artwork", 404, Program.mWebApi);
                 return NotFound();
             }
             args.SendEvent("Default artwork sent", 200, Program.mWebApi);

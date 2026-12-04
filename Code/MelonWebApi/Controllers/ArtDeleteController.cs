@@ -14,6 +14,7 @@ using System.Security.Claims;
 using System.Net;
 using ATL.Playlist;
 using System.ComponentModel.DataAnnotations;
+using MelonWebApi.Services;
 
 namespace MelonWebApi.Controllers
 {
@@ -33,6 +34,7 @@ namespace MelonWebApi.Controllers
         /// </summary>
         /// <param name="id">The unique identifier of the track.</param>
         /// <param name="pos">The position of the artwork to be deleted, starting at 0.</param>
+        /// <param name="key">Or the artwork's key from <c>api/art/list</c>, which doesn't shift when other art is deleted.</param>
         /// <remarks>
         /// ### Authorization: JWT
         /// - **Valid roles**: Admin
@@ -44,55 +46,29 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If the track or track file is not found.</response>
         [Authorize(Roles = "Admin")]
         [HttpPost("track-art")]
-        public ObjectResult DeleteTrackArt([Required(ErrorMessage = "Track ID is required")] string id, 
-                                           [Required(ErrorMessage = "Position is required")] [Range(0, int.MaxValue, ErrorMessage = "Position must be positive")] int pos)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/art/delete/track-art", curId, new Dictionary<string, object>()
-                {
-                    { "id", id },
-                    { "pos", pos }
-                });
+        public Task<ObjectResult> DeleteTrackArt(string id, int pos = -1, string key = "") =>
+            RemoveArt("track-art", ArtKind.Track, id, pos, key, "Track art removed");
 
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var TracksCollection = mongoDatabase.GetCollection<Track>("Tracks");
-
-            var track = TracksCollection.Find(Builders<Track>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if(track == null)
-            {
-                args.SendEvent("Track not found", 404, Program.mWebApi);
-                return new ObjectResult("Track not found") { StatusCode = 404 };
-            }
-
-            if(track.TrackArtCount < pos)
-            {
-                args.SendEvent("Invalid position", 400, Program.mWebApi);
-                return new ObjectResult("Invalid position") { StatusCode = 400 };
-            }
-
-            ATL.Track file = null;
-            try
-            {
-                file = new ATL.Track(track.Path);
-            }
-            catch (Exception)
-            {
-                args.SendEvent("Track file not found", 404, Program.mWebApi);
-                return new ObjectResult("Track file not found") { StatusCode = 404 };
-            }
-
-            file.EmbeddedPictures.RemoveAt(pos);
-            file.Save();
-
-            track.TrackArtCount--;
-            TracksCollection.ReplaceOne(Builders<Track>.Filter.Eq(x => x._id, id), track);
-
-            args.SendEvent("Track art removed", 200, Program.mWebApi);
-            return new ObjectResult("Track art removed") { StatusCode = 200 };
-        }
+        /// <summary>
+        /// Deletes an uploaded album artwork.
+        /// </summary>
+        /// <param name="id">The unique identifier of the album.</param>
+        /// <param name="pos">The artwork's position in the album's uploaded art, starting at 0.</param>
+        /// <param name="key">Or its key from <c>api/art/list</c> ("up:..."), which doesn't shift when other art is deleted.</param>
+        /// <remarks>
+        /// ### Authorization: JWT
+        /// - **Valid roles**: Admin
+        ///
+        /// Only uploaded art can be deleted; pictures in the album's files and folder covers stay. The default keeps
+        /// pointing at the same picture; deleting the default falls back to the first.
+        /// </remarks>
+        /// <response code="200">If the artwork is deleted.</response>
+        /// <response code="400">If there is no uploaded artwork at that position or key.</response>
+        /// <response code="404">If the album is not found.</response>
+        [Authorize(Roles = "Admin")]
+        [HttpPost("album-art")]
+        public Task<ObjectResult> DeleteAlbumArt(string id, int pos = -1, string key = "") =>
+            RemoveArt("album-art", ArtKind.Album, id, pos, key, "Album artwork removed");
 
 
         /// <summary>
@@ -100,6 +76,7 @@ namespace MelonWebApi.Controllers
         /// </summary>
         /// <param name="id">The unique identifier of the artist.</param>
         /// <param name="pos">The position of the artwork to be deleted, starting at 0.</param>
+        /// <param name="key">Or the artwork's key from <c>api/art/list</c>, which doesn't shift when other art is deleted.</param>
         /// <remarks>
         /// ### Authorization: JWT
         /// - **Valid roles**: Admin
@@ -111,61 +88,15 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If the artist or artwork file is not found.</response>
         [Authorize(Roles = "Admin")]
         [HttpPost("artist-pfp")]
-        public ObjectResult DeleteArtistPfp([Required(ErrorMessage = "Artist ID is required")] string id,
-                                            [Required(ErrorMessage = "Position is required")] [Range(0, int.MaxValue, ErrorMessage = "Position must be positive")] int pos)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/art/delete/artist-pfp", curId, new Dictionary<string, object>()
-                {
-                    { "id", id },
-                    { "pos", pos }
-                });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-
-            var artist = ArtistsCollection.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if (artist == null)
-            {
-                args.SendEvent("Artist not found", 404, Program.mWebApi);
-                return new ObjectResult("Artist not found") { StatusCode = 404 };
-            }
-
-            if (artist.ArtistPfpArtCount < pos)
-            {
-                args.SendEvent("Invalid position", 400, Program.mWebApi);
-                return new ObjectResult("Invalid position") { StatusCode = 400 };
-            }
-
-            var files = System.IO.Directory.GetFiles($"{StateManager.melonPath}/ArtistPfps/");
-            var filePath = files.FirstOrDefault(x=>x.Contains($"{StateManager.melonPath}/ArtistPfps/{artist._id}-{pos}"));
-
-            try
-            {
-                System.IO.File.Delete(filePath);
-            }
-            catch (Exception)
-            {
-                args.SendEvent("File error", 404, Program.mWebApi);
-                return new ObjectResult("File error") { StatusCode = 404 };
-            }
-
-            artist.ArtistPfpPaths.Remove($"{artist._id}-{pos}.jpg");
-            artist.ArtistPfpArtCount--;
-            ArtistsCollection.ReplaceOne(Builders<Artist>.Filter.Eq(x => x._id, id), artist);
-
-            args.SendEvent("Artist pfp removed", 200, Program.mWebApi);
-            return new ObjectResult("Artist pfp removed") { StatusCode = 200 };
-        }
+        public Task<ObjectResult> DeleteArtistPfp(string id, int pos = -1, string key = "") =>
+            RemoveArt("artist-pfp", ArtKind.ArtistPfp, id, pos, key, "Artist pfp removed");
 
         /// <summary>
         /// Deletes the banner artwork associated with a specific artist.
         /// </summary>
         /// <param name="id">The unique identifier of the artist.</param>
         /// <param name="pos">The position of the artwork to be deleted, starting at 0.</param>
+        /// <param name="key">Or the artwork's key from <c>api/art/list</c>, which doesn't shift when other art is deleted.</param>
         /// <remarks>
         /// ### Authorization: JWT
         /// - **Valid roles**: Admin
@@ -177,56 +108,8 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If the artist or artwork file is not found.</response>
         [Authorize(Roles = "Admin")]
         [HttpPost("artist-banner")]
-        public ObjectResult DeleteArtistBanner([Required(ErrorMessage = "Artist ID is required")] string id,
-                                               [Required(ErrorMessage = "Position is required")] [Range(0, int.MaxValue, ErrorMessage = "Position must be positive")] int pos)
-        {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
-            var args = new WebApiEventArgs("api/art/delete/artist-banner", curId, new Dictionary<string, object>()
-                {
-                    { "id", id },
-                    { "pos", pos }
-                });
-
-            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
-            var mongoDatabase = mongoClient.GetDatabase("Melon");
-            var ArtistsCollection = mongoDatabase.GetCollection<Artist>("Artists");
-
-            var artist = ArtistsCollection.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if (artist == null)
-            {
-                args.SendEvent("Artist not found", 404, Program.mWebApi);
-                return new ObjectResult("Artist not found") { StatusCode = 404 };
-            }
-
-            if (artist.ArtistPfpArtCount < pos)
-            {
-                args.SendEvent("Invalid position", 400, Program.mWebApi);
-                return new ObjectResult("Invalid position") { StatusCode = 400 };
-            }
-
-            var files = System.IO.Directory.GetFiles($"{StateManager.melonPath}/ArtistBanners/");
-            var filePath = files.FirstOrDefault(x => x.Contains($"{StateManager.melonPath}/ArtistBanners/{artist._id}-{pos}"));
-
-            try
-            {
-                System.IO.File.Delete(filePath);
-            }
-            catch (Exception)
-            {
-
-                args.SendEvent("File error", 404, Program.mWebApi);
-                return new ObjectResult("File error") { StatusCode = 404 };
-            }
-
-            artist.ArtistBannerPaths.Remove($"{artist._id}-{pos}.jpg");
-            artist.ArtistBannerArtCount--;
-            ArtistsCollection.ReplaceOne(Builders<Artist>.Filter.Eq(x => x._id, id), artist);
-
-            args.SendEvent("Artist banner removed", 200, Program.mWebApi);
-            return new ObjectResult("Artist banner removed") { StatusCode = 200 };
-        }
+        public Task<ObjectResult> DeleteArtistBanner(string id, int pos = -1, string key = "") =>
+            RemoveArt("artist-banner", ArtKind.ArtistBanner, id, pos, key, "Artist banner removed");
 
         /// <summary>
         /// Deletes one of an artist's logos.
@@ -242,9 +125,8 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If the artist is not found.</response>
         [Authorize(Roles = "Admin")]
         [HttpPost("artist-logo")]
-        public ObjectResult DeleteArtistLogo([Required(ErrorMessage = "Artist ID is required")] string id,
-                                             [Required(ErrorMessage = "Position is required")] [Range(0, int.MaxValue, ErrorMessage = "Position must be positive")] int pos) =>
-            RemoveArtistArt("artist-logo", "ArtistLogos", id, pos, a => a.ArtistLogoPaths, a => a.ArtistLogoArtCount, a => a.ArtistLogoDefault, "Artist logo removed");
+        public Task<ObjectResult> DeleteArtistLogo(string id, int pos = -1, string key = "") =>
+            RemoveArt("artist-logo", ArtKind.ArtistLogo, id, pos, key, "Artist logo removed");
 
         /// <summary>
         /// Deletes one of an artist's 16:9 backgrounds.
@@ -260,46 +142,38 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If the artist is not found.</response>
         [Authorize(Roles = "Admin")]
         [HttpPost("artist-landscape")]
-        public ObjectResult DeleteArtistLandscape([Required(ErrorMessage = "Artist ID is required")] string id,
-                                                  [Required(ErrorMessage = "Position is required")] [Range(0, int.MaxValue, ErrorMessage = "Position must be positive")] int pos) =>
-            RemoveArtistArt("artist-landscape", "ArtistLandscapes", id, pos, a => a.ArtistLandscapePaths, a => a.ArtistLandscapeArtCount, a => a.ArtistLandscapeDefault, "Artist background removed");
+        public Task<ObjectResult> DeleteArtistLandscape(string id, int pos = -1, string key = "") =>
+            RemoveArt("artist-landscape", ArtKind.ArtistLandscape, id, pos, key, "Artist background removed");
 
-        private ObjectResult RemoveArtistArt(string route, string folder, string id, int pos,
-            System.Linq.Expressions.Expression<Func<Artist, List<string>>> paths, System.Linq.Expressions.Expression<Func<Artist, int>> count,
-            System.Linq.Expressions.Expression<Func<Artist, int>> selected, string done)
+        /// <summary>
+        /// Removes a picture through <see cref="ArtStore"/>, by <paramref name="key"/> (from <c>api/art/list</c>) or by
+        /// position. The default keeps pointing at the same picture; deleting the default falls back to the first.
+        /// </summary>
+        private async Task<ObjectResult> RemoveArt(string route, ArtKind kind, string id, int pos, string key, string done)
         {
-            var curId = ((ClaimsIdentity)User.Identity).Claims
-                      .Where(c => c.Type == ClaimTypes.UserData)
-                      .Select(c => c.Value).FirstOrDefault();
+            var curId = User.FindFirstValue(ClaimTypes.UserData);
             var args = new WebApiEventArgs($"api/art/delete/{route}", curId, new Dictionary<string, object>()
                 {
                     { "id", id },
-                    { "pos", pos }
+                    { "pos", pos },
+                    { "key", key }
                 });
-            var artists = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<Artist>("Artists");
-            var artist = artists.Find(Builders<Artist>.Filter.Eq(x => x._id, id)).FirstOrDefault();
-            if (artist == null)
+            if (string.IsNullOrEmpty(id) || (pos < 0 && string.IsNullOrEmpty(key)))
             {
-                args.SendEvent("Artist not found", 404, Program.mWebApi);
-                return new ObjectResult("Artist not found") { StatusCode = 404 };
+                args.SendEvent("An id and a key or position are required", 400, Program.mWebApi);
+                return new ObjectResult("An id and a key or position are required") { StatusCode = 400 };
             }
-            var list = paths.Compile()(artist) ?? new List<string>();
-            if (pos >= list.Count)
+            try
             {
-                args.SendEvent("Invalid position", 400, Program.mWebApi);
-                return new ObjectResult("Invalid position") { StatusCode = 400 };
+                await ArtStore.Remove(kind, id, key, pos >= 0 ? pos : null);
+                args.SendEvent(done, 200, Program.mWebApi);
+                return new ObjectResult(done) { StatusCode = 200 };
             }
-            var name = list[pos];
-            list.RemoveAt(pos);
-            // The chosen one keeps pointing at the same image; deleting it falls back to the first.
-            int chosen = selected.Compile()(artist);
-            chosen = chosen == pos ? 0 : chosen > pos ? chosen - 1 : chosen;
-            artists.UpdateOne(Builders<Artist>.Filter.Eq(x => x._id, id), Builders<Artist>.Update
-                .Set(paths, list).Set(count, list.Count).Set(selected, Math.Clamp(chosen, 0, Math.Max(0, list.Count - 1))));
-            try { System.IO.File.Delete(Services.SafePath.Combine(Path.Combine(StateManager.melonPath, folder), name)); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            args.SendEvent(done, 200, Program.mWebApi);
-            return new ObjectResult(done) { StatusCode = 200 };
+            catch (ArtException ex)
+            {
+                args.SendEvent(ex.Message, ex.Status, Program.mWebApi);
+                return new ObjectResult(ex.Message) { StatusCode = ex.Status };
+            }
         }
 
         /// <summary>
