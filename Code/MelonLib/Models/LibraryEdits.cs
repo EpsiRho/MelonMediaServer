@@ -14,7 +14,15 @@ namespace Melon.Models
         public string? ISRC { get; set; }
         public string? MusicBrainzID { get; set; }
         public List<string>? TrackGenres { get; set; }
+        /// <summary>
+        /// Replaces the track's chapters (an empty list clears them). Sorted by time; a chapter without an id gets one.
+        /// </summary>
         public List<Chapter>? Chapters { get; set; }
+        /// <summary>
+        /// The track link: the id of the track that always plays right after this one when a queue is shuffled (see the
+        /// Shuffling guide). An empty string removes the link. One track at a time. Servers with "track-links".
+        /// </summary>
+        public string? NextTrack { get; set; }
         /// <summary>
         /// The track's lyrics, plain or timed (LRC), saved to its .lrc file beside the audio (created when there isn't
         /// one). An empty string removes them. One track at a time.

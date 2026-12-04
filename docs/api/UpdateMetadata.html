@@ -116,7 +116,16 @@
       <p>Edits one track. The body is a <code>TrackEdit</code>, and every field in it is optional:</p>
       <ul>
         <li><code>Name</code>, <code>Position</code>, <code>Disc</code>, <code>Year</code>, <code>ReleaseDate</code>,
-          <code>ISRC</code>, <code>MusicBrainzID</code>, <code>TrackGenres</code>, <code>Chapters</code>: set as sent.</li>
+          <code>ISRC</code>, <code>MusicBrainzID</code>, <code>TrackGenres</code>: set as sent.</li>
+        <li>
+          <code>Chapters</code>: replaces the track's chapters (an empty list clears them, in the file too). They're
+          sorted by <code>Timestamp</code>, and a chapter without an <code>_id</code> gets one.
+        </li>
+        <li>
+          <code>NextTrack</code>: the track link, the id of the track that always plays right after this one in a
+          shuffled queue (see the Shuffling guide). An empty string removes it. One track at a time, and two tracks
+          can't link to each other. Servers with <code>track-links</code>.
+        </li>
         <li>
           <code>Lyrics</code>: plain or timed (LRC) text, saved to the track's <code>.lrc</code> file beside the audio
           (created when there isn't one). An empty string removes it. One track at a time.
