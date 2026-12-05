@@ -79,14 +79,14 @@ namespace MelonWebApi.Controllers
             col.ArtworkPath = "";
             col.Tags = MixTags.Normalize(tags);
             col.DefaultView = new[] { "tracks", "albums", "artists" }.Contains(defaultView) ? defaultView : "tracks";
-            col.Tracks = MelonAPI.FindTracks(andFilters, orFilters, curId, -1, -1).Select(x => new DbLink(x)).ToList();
-            col.TrackCount = col.Tracks.Count();
-
-            if(col.Tracks == null)
+            var found = MelonAPI.FindTracks(andFilters, orFilters, curId, -1, -1);
+            if(found == null)
             {
                 args.SendEvent("Invalid Parameters", 400, Program.mWebApi);
                 return new ObjectResult("Invalid Parameters") { StatusCode = 400 };
             }
+            col.Tracks = found.Select(x => new DbLink(x)).ToList();
+            col.TrackCount = col.Tracks.Count();
 
             CollectionsCollection.InsertOne(col);
 
@@ -171,6 +171,13 @@ namespace MelonWebApi.Controllers
                 }
             }
 
+            // A collection can filter on another collection, but not on itself, even through others.
+            if (CollectionUpdater.WouldLoop(collection._id, collection.AndFilters, collection.OrFilters))
+            {
+                args.SendEvent("Filter loop", 400, Program.mWebApi);
+                return new ObjectResult("These filters would make collections filter on each other in a loop") { StatusCode = 400 };
+            }
+
             var tracks = MelonAPI.FindTracks(collection.AndFilters, collection.OrFilters, collection.Owner, -1, -1);
             if (tracks == null)
             {
@@ -181,6 +188,7 @@ namespace MelonWebApi.Controllers
             collection.TrackCount = collection.Tracks.Count();
 
             ColCollection.ReplaceOne(cFilter, collection);
+            CollectionUpdater.InBackground(() => CollectionUpdater.CollectionChanged(collection._id));
 
             args.SendEvent("Filters added", 200, Program.mWebApi);
             return new ObjectResult("Filters added") { StatusCode = 200 };
@@ -256,15 +264,17 @@ namespace MelonWebApi.Controllers
                 collection.OrFilters.Remove(filter);
             }
 
-            collection.Tracks = MelonAPI.FindTracks(collection.AndFilters, collection.OrFilters, collection.Owner, -1, -1).Select(x => new DbLink(x)).ToList();
-            if (collection.Tracks == null)
+            var remaining = MelonAPI.FindTracks(collection.AndFilters, collection.OrFilters, collection.Owner, -1, -1);
+            if (remaining == null)
             {
                 args.SendEvent("Invalid Parameters", 400, Program.mWebApi);
                 return new ObjectResult("Invalid Parameters") { StatusCode = 400 };
             }
+            collection.Tracks = remaining.Select(x => new DbLink(x)).ToList();
             collection.TrackCount = collection.Tracks.Count();
 
             ColCollection.ReplaceOne(cFilter, collection);
+            CollectionUpdater.InBackground(() => CollectionUpdater.CollectionChanged(collection._id));
 
             args.SendEvent("Tracks removed", 200, Program.mWebApi);
             return new ObjectResult("Tracks removed") { StatusCode = 200 };
@@ -325,6 +335,7 @@ namespace MelonWebApi.Controllers
             }
 
             CCollection.DeleteOne(cFilter);
+            CollectionUpdater.InBackground(() => CollectionUpdater.CollectionChanged(id));
 
             args.SendEvent("Collection deleted", 200, Program.mWebApi);
             return new ObjectResult("Collection deleted") { StatusCode = 200 };
@@ -439,6 +450,8 @@ namespace MelonWebApi.Controllers
                 else if (tags != null && tags.Count > 0) collection.Tags = MixTags.Normalize(tags);
 
                 ColCollection.ReplaceOne(cFilter, collection);
+                // Who can see it may have changed, which changes what collections filtering on it can read.
+                CollectionUpdater.InBackground(() => CollectionUpdater.CollectionChanged(id));
             }
             catch (Exception e)
             {
@@ -520,7 +533,7 @@ namespace MelonWebApi.Controllers
         /// <response code="404">If Collection cannot be found.</response>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("search")]
-        public ObjectResult SearchCollections(int page, int count, string name="", string tag = "", bool includeTotal = false)
+        public ObjectResult SearchCollections(int page, int count, string name="", string tag = "", bool includeTotal = false, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -548,6 +561,14 @@ namespace MelonWebApi.Controllers
             combinedFilter = combinedFilter & Builders<Collection>.Filter.Regex(x=>x.Name, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(name ?? ""), "i"));
             if (!string.IsNullOrWhiteSpace(tag))
                 combinedFilter = combinedFilter & Builders<Collection>.Filter.Regex("Tags", new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(tag.Trim()) + "$", "i"));
+            // Last played, holds a song / album / artist, name, tags (see ListFilters.MixSearch).
+            var extra = ListFilters.MixSearch<Collection>("collection", andFilters, orFilters, curId);
+            if (extra == null)
+            {
+                args.SendEvent("Invalid filters", 400, Program.mWebApi);
+                return new ObjectResult("Invalid filters") { StatusCode = 400 };
+            }
+            combinedFilter = combinedFilter & extra;
             var plstProjection = Builders<Collection>.Projection.Exclude(x => x.Tracks);
 
             if (includeTotal) Response.Headers["X-Total-Count"] = ColCollection.CountDocuments(combinedFilter).ToString(System.Globalization.CultureInfo.InvariantCulture);
