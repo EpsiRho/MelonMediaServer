@@ -40,13 +40,16 @@ public static partial class StatsReports
     public sealed record DeviceShare(string Device, double Minutes, int Plays);
     public sealed record SkipRow(string Id, string Name, string Subtitle, int Plays, int Skips);
 
+    /// <summary>Days in a row a song was played. Active when it reaches the period's last day (or the day before).</summary>
+    public sealed record SongStreak(string Id, string Name, string Subtitle, int Days, string Start, string End, bool Active);
+
     public sealed record PeriodReport(
         string Start, string End, string PrevStart, string PrevEnd, int Days, string TimeZone, bool HasPrev, string? FirstPlayEver,
         Totals Current, Totals Previous,
         DayRow[] Daily, double[] PrevDailyMinutes, double[] Hours, double[] Weekdays, SlotTop[] Slots,
         Ranked[] TopTracks, Ranked[] TopAlbums, Ranked[] TopArtists, Ranked[] TopGenres, NumberOne[] NumberOnes,
         Streaks Streaks, DecadeShare[] Decades, double? AverageYear, GenreRiver Genres, Race Race, SeasonTop[] Seasons,
-        DeviceShare[] Devices, SkipRow[] NeverSkipped, SkipRow[] MostSkipped);
+        DeviceShare[] Devices, SkipRow[] NeverSkipped, SkipRow[] MostSkipped, SongStreak[] SongStreaks);
 
     // MARK: period
 
@@ -290,6 +293,31 @@ public static partial class StatsReports
             if (p.Genres.Length == 0) p.Genres = t.Genres;
             if (p.Ms <= 0) p.Ms = t.Ms;
         }
+        Forget(plays, tracks);
+    }
+
+    /// <summary>Leaves out songs, albums and artists that aren't on the server any more (deleted, or moved to a new
+    /// id), so a stat never shows a bare id. The time listened still counts.</summary>
+    static void Forget(IEnumerable<Play> plays, Dictionary<string, TrackInfo> tracks)
+    {
+        var list = plays as IList<Play> ?? plays.ToList();
+        HashSet<string> Existing(string collection, IEnumerable<string> ids)
+        {
+            var have = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var chunk in ids.Where(x => x.Length > 0).Distinct().Chunk(500))
+                foreach (var d in Db.GetCollection<BsonDocument>(collection).Find(Builders<BsonDocument>.Filter.In("_id", chunk))
+                             .Project(Builders<BsonDocument>.Projection.Include("_id")).ToEnumerable())
+                    have.Add(Str(d, "_id"));
+            return have;
+        }
+        var albums = Existing("Albums", list.Select(p => p.AlbumId));
+        var artists = Existing("Artists", list.SelectMany(p => p.ArtistIds));
+        foreach (var p in list)
+        {
+            if (p.TrackId.Length > 0 && !tracks.ContainsKey(p.TrackId)) p.TrackId = "";
+            if (p.AlbumId.Length > 0 && !albums.Contains(p.AlbumId)) p.AlbumId = "";
+            if (p.ArtistIds.Any(a => !artists.Contains(a))) p.ArtistIds = p.ArtistIds.Where(artists.Contains).ToArray();
+        }
     }
 
     // MARK: counting helpers
@@ -493,7 +521,33 @@ public static partial class StatsReports
             week.Select(v => Math.Round(v, 1)).ToArray(), slots,
             Top(Kind.Track, 50), Top(Kind.Album, 50), Top(Kind.Artist, 50), Top(Kind.Genre, 20), ones.ToArray(),
             streaks, decades, avgYear, River(played, span), RaceOf(played, span, race, names), seasonTops,
-            devices, never, skipped);
+            devices, never, skipped, SongStreaksOf(played, span, names));
+    }
+
+    /// <summary>Each song's latest run of 3+ days in a row this period: the ones still going first, then the longest.</summary>
+    static SongStreak[] SongStreaksOf(List<Play> played, Span span, Namer names)
+    {
+        var outp = new List<SongStreak>();
+        foreach (var g in played.Where(p => p.TrackId.Length > 0).GroupBy(p => p.TrackId))
+        {
+            var days = g.Select(p => p.Local.Date).Distinct().OrderBy(d => d).ToList();
+            if (days.Count < 3) continue;
+            DateTime runStart = days[0], bestStart = days[0], bestEnd = days[0];
+            var bestLen = 1;
+            for (var i = 1; i <= days.Count; i++)
+            {
+                if (i < days.Count && (days[i] - days[i - 1]).TotalDays == 1) continue;
+                var end = days[i - 1];
+                var len = (int)(end - runStart).TotalDays + 1;
+                // The latest run of 3+ wins; it's the one people remember.
+                if (len >= 3) { bestStart = runStart; bestEnd = end; bestLen = len; }
+                if (i < days.Count) runStart = days[i];
+            }
+            if (bestLen < 3) continue;
+            var (name, sub) = names.Name(g.Key, 0);
+            outp.Add(new SongStreak(g.Key, name, sub, bestLen, Day(bestStart), Day(bestEnd), bestEnd >= span.EndDay.AddDays(-1)));
+        }
+        return outp.OrderByDescending(x => x.Active).ThenByDescending(x => x.Days).ThenByDescending(x => x.End, StringComparer.Ordinal).Take(8).ToArray();
     }
 
     static Streaks StreaksOf(HashSet<DateTime> days, Span span)

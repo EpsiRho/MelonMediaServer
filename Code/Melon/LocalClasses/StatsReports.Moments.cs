@@ -67,7 +67,7 @@ public static partial class StatsReports
         var loops = new List<Loop>();
         for (var i = 0; i < cur.Count;)
         {
-            if (cur[i].Skip) { i++; continue; }
+            if (cur[i].Skip || cur[i].TrackId.Length == 0) { i++; continue; }
             var j = i + 1; var times = 1;
             while (j < cur.Count && cur[j].TrackId == cur[i].TrackId) { if (!cur[j].Skip) times++; j++; }
             if (times >= 3) loops.Add(new Loop(cur[i].TrackId, "", "", times, Day(cur[i].Local.Date), cur[i].Utc));
@@ -90,7 +90,7 @@ public static partial class StatsReports
                 .Group(new BsonDocument { { "_id", "$TrackId" }, { "last", new BsonDocument("$max", "$LogDate") } }).ToList();
             foreach (var d in agg) if (d["last"].IsValidDateTime) lastBefore[d["_id"].ToString() ?? ""] = d["last"].ToUniversalTime();
         }
-        var comebacks = played.GroupBy(p => p.TrackId).Where(g => lastBefore.ContainsKey(g.Key)).Select(g =>
+        var comebacks = played.Where(p => p.TrackId.Length > 0).GroupBy(p => p.TrackId).Where(g => lastBefore.ContainsKey(g.Key)).Select(g =>
         {
             var first = g.Min(p => p.Utc);
             var gap = (int)(first - lastBefore[g.Key]).TotalDays;
