@@ -396,7 +396,16 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (ListFilters.Handles(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(FuzzyText.Filter<Track>("Tracks", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
                 {
                     // Last played, and in / not in a playlist or collection.
                     var special = ListFilters.Build<Track>(ListFilters.Subject.Track, property, type, parsedValue, UserId);
@@ -470,7 +479,16 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (ListFilters.Handles(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(FuzzyText.Filter<Track>("Tracks", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
                 {
                     // Last played, and in / not in a playlist or collection.
                     var special = ListFilters.Build<Track>(ListFilters.Subject.Track, property, type, parsedValue, UserId);
@@ -744,7 +762,16 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (ListFilters.Handles(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(FuzzyText.Filter<Album>("Albums", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
                 {
                     // Last played, and in / not in a playlist or collection.
                     var special = ListFilters.Build<Album>(ListFilters.Subject.Album, property, type, parsedValue, UserId);
@@ -845,7 +872,16 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (ListFilters.Handles(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(FuzzyText.Filter<Album>("Albums", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
                 {
                     // Last played, and in / not in a playlist or collection.
                     var special = ListFilters.Build<Album>(ListFilters.Subject.Album, property, type, parsedValue, UserId);
@@ -1125,7 +1161,16 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (ListFilters.Handles(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(FuzzyText.Filter<Artist>("Artists", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
                 {
                     // Last played, and in / not in a playlist or collection.
                     var special = ListFilters.Build<Artist>(ListFilters.Subject.Artist, property, type, parsedValue, UserId);
@@ -1200,7 +1245,16 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (ListFilters.Handles(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(FuzzyText.Filter<Artist>("Artists", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
                 {
                     // Last played, and in / not in a playlist or collection.
                     var special = ListFilters.Build<Artist>(ListFilters.Subject.Artist, property, type, parsedValue, UserId);

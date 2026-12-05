@@ -153,7 +153,7 @@ namespace Melon.LocalClasses
         /// - "LastPlayed;Lt|Gt;when": when you last played the playlist or collection (from api/stats/mix-play).
         /// - "Track;Contains|NotContains;id", "Album;Contains|NotContains;id", "Artist;Contains|NotContains;id": it holds
         ///   (or doesn't hold) the song, a song from the album, or a song by the artist.
-        /// - "Name;Contains|Eq|NotEq;text" and "Tags;Contains|Eq|NotEq;text".
+        /// - "Name;Contains|Matches|Eq|NotEq;text" and "Tags;Contains|Matches|Eq|NotEq;text" (Matches: see FuzzyText).
         /// Combined like song searches: all the AND filters, or any OR filter. Returns null for an invalid filter, and an
         /// empty filter when none are given.
         /// </summary>
@@ -210,6 +210,7 @@ namespace Melon.LocalClasses
                 case "Tags":
                     return type switch
                     {
+                        "Matches" => FuzzyText.Filter<T>(kind == "playlist" ? "Playlists" : "Collections", property, value),
                         "Contains" => f.Regex(property, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(value), "i")),
                         "Eq" => f.Regex(property, new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(value) + "$", "i")),
                         "NotEq" => f.Not(f.Regex(property, new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(value) + "$", "i"))),
