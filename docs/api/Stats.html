@@ -122,6 +122,24 @@
             <td>Allows users to rate an artist.</td>
             <td>Admin, User</td>
           </tr>
+          <tr>
+            <td><code>/api/stats/period</code></td>
+            <td>GET</td>
+            <td>A full listening report for any range of days, compared with the range right before it (stats-v2).</td>
+            <td>Admin, User, Pass</td>
+          </tr>
+          <tr>
+            <td><code>/api/stats/highlights</code></td>
+            <td>GET</td>
+            <td>Moments in a range of days: quick obsessions, loops, comebacks, fresh finds, milestones and listening tags (stats-v2).</td>
+            <td>Admin, User, Pass</td>
+          </tr>
+          <tr>
+            <td><code>/api/stats/collection</code></td>
+            <td>GET</td>
+            <td>Collection progress: artist catalog coverage, albums finished in order, ratings against plays (stats-v2).</td>
+            <td>Admin, User, Pass</td>
+          </tr>
         </tbody>
       </table>
       <hr />
@@ -280,6 +298,10 @@
           <strong>device</strong> (string, optional): Filters logs by device.
         </li>
         <li>
+          <strong>includeSkips</strong> (bool, optional): Also return skips. Each entry carries <code>device</code> and
+          <code>type</code> (<code>Play</code> or <code>Skip</code>).
+        </li>
+        <li>
           <strong>page</strong> (int, optional): The page of results (default is
           0).
         </li>
@@ -435,6 +457,51 @@
       <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stats/top-genres?userId=66bc99b8ab7ba419497e21af&amp;page=0&amp;count=10"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
         </code></pre>
+      <hr />
+      <h3 id="get-period">Get Period Report</h3>
+      <p>
+        Everything a stats screen needs for one stretch of days, worked out on the server, plus the stretch of the
+        same length that ends the day before it starts. Servers that have it list <code>stats-v2</code> in
+        <code>/api/search/features</code>.
+      </p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li><strong>Endpoint</strong>: <code>/api/stats/period</code></li>
+        <li><strong>Method</strong>: <code>GET</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User, Pass)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li><strong>start</strong> (string, optional): First local day, <code>yyyy-MM-dd</code>. Defaults to 29 days before <code>end</code>.</li>
+        <li><strong>end</strong> (string, optional): Last local day, inclusive. Defaults to today.</li>
+        <li><strong>tz</strong> (string, optional): The listener's IANA time zone, e.g. <code>America/New_York</code>. Days, hours and slots use it.</li>
+        <li><strong>tzOffset</strong> (int, optional): Minutes east of UTC, used when the server doesn't know <code>tz</code>.</li>
+        <li><strong>userId</strong> (string, optional): Another listener whose stats are public.</li>
+      </ul>
+      <p><strong>Returns</strong>: <code>start</code>, <code>end</code>, <code>prevStart</code>, <code>prevEnd</code>, <code>days</code>,
+        <code>hasPrev</code>, <code>current</code> and <code>previous</code> totals (minutes, plays, skips, tracks, albums, artists,
+        genres, activeDays), <code>daily</code> rows, <code>prevDailyMinutes</code>, <code>hours</code> (24),
+        <code>weekdays</code> (Monday first), <code>slots</code> (8 three-hour slots from 6 AM, each with its top song, album,
+        artist and genre), <code>topTracks</code>/<code>topAlbums</code>/<code>topArtists</code> (50) and <code>topGenres</code> (20)
+        with <code>rank</code> and <code>prevRank</code>, <code>numberOnes</code> (first play, best day), <code>streaks</code>,
+        <code>decades</code>, <code>averageYear</code>, <code>genres</code> (genre river), <code>race</code> (top-10 at up to 30 steps
+        for songs, albums, artists), <code>seasons</code>, <code>devices</code>, <code>neverSkipped</code> and <code>mostSkipped</code>.</p>
+      <p><strong>Responses</strong>: 200 report; 400 bad dates; 401 another listener's private stats; 404 user not found.</p>
+      <hr />
+      <h3 id="get-highlights">Get Highlights</h3>
+      <p>Takes the same <code>start</code>, <code>end</code>, <code>tz</code>, <code>tzOffset</code> and <code>userId</code> as
+        <a href="#get-period">Get Period Report</a> and returns: <code>obsessions</code> (a song with 5+ plays or an album with 8+ on one day
+        holding 60% or more of its plays in the period), <code>loops</code> (a song 3+ times back to back) and <code>bigLoops</code> (5+),
+        <code>comebacks</code> (back after 60+ days), <code>freshFinds</code> (artists first played this period, with the hook song) and
+        <code>freshShare</code>, <code>milestones</code> (1st, 100th, 250th, 500th, 1,000th, 2,500th and every 5,000th play),
+        <code>playsBefore</code>, <code>playsEver</code>, <code>longestSessionMinutes</code>, and <code>tags</code> earned (id, name, reason).</p>
+      <hr />
+      <h3 id="get-collection">Get Collection Progress</h3>
+      <p>Same parameters. Returns <code>artists</code> (the period's top 25 artists by share of their songs heard, all time up to
+        <code>end</code>, with album and single coverage, first listen, most played song and top albums this period),
+        <code>completions</code> (albums of 3+ songs played start to finish in order this period), <code>completedInPeriod</code>,
+        <code>completedEver</code>, <code>albumsOnServer</code>, and ratings against plays: <code>lovedButQuiet</code> (4.5+ stars, at most one play this period),
+        <code>playedButUnrated</code> and <code>topRated</code>.</p>
       <hr />
       <h3 id="get-recent-tracks">Get Recent Tracks</h3>
       <p>Retrieves a list of recently played tracks for a user.</p>

@@ -33,6 +33,105 @@ namespace MelonWebApi.Controllers
             catch (ArgumentException ex) { return BadRequest(ex.Message); }
         }
 
+        /// <summary>
+        /// Whose stats a request may read: the caller's own, or another listener's if they made their stats public.
+        /// Returns null and sets <paramref name="error"/> when it may not.
+        /// </summary>
+        private string? StatsOwner(string userId, out ObjectResult? error)
+        {
+            error = null;
+            var curId = User.FindFirstValue(ClaimTypes.UserData) ?? "";
+            if (string.IsNullOrEmpty(userId) || userId == curId) return curId;
+            var users = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString).GetDatabase("Melon").GetCollection<User>("Users");
+            var user = users.Find(Builders<User>.Filter.Eq(x => x._id, userId)).FirstOrDefault();
+            if (user == null) { error = new ObjectResult("User not found") { StatusCode = 404 }; return null; }
+            if (!user.PublicStats && !User.IsInRole("Admin")) { error = new ObjectResult("Invalid Auth") { StatusCode = 401 }; return null; }
+            return userId;
+        }
+
+        /// <summary>
+        /// Reads a period: start and end are local days (yyyy-MM-dd, inclusive) in the listener's time zone (tz: IANA
+        /// id; tzOffset: minutes east of UTC, used if the server doesn't know tz). Defaults to the last 30 days.
+        /// </summary>
+        private bool ParseSpan(string start, string end, string tz, int? tzOffset, out StatsReports.Span span, out ObjectResult? error)
+        {
+            var (zone, zoneName) = StatsReports.Zone(tz, tzOffset);
+            var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone).Date;
+            DateTime e = today, s;
+            error = null;
+            if (!string.IsNullOrEmpty(end) && !StatsReports.TryParseDay(end, out e)) error = new ObjectResult("end must be yyyy-MM-dd") { StatusCode = 400 };
+            if (string.IsNullOrEmpty(start)) s = e.AddDays(-29);
+            else if (!StatsReports.TryParseDay(start, out s)) error = new ObjectResult("start must be yyyy-MM-dd") { StatusCode = 400 };
+            if (error == null && s > e) error = new ObjectResult("start must not be after end") { StatusCode = 400 };
+            if (error == null && (e - s).TotalDays > 3660) error = new ObjectResult("Choose at most ten years") { StatusCode = 400 };
+            span = new StatsReports.Span(s, e, zone, zoneName);
+            return error == null;
+        }
+
+        /// <summary>
+        /// Everything the Stats Deck shows for one period and the period of the same length right before it:
+        /// totals, day/hour/weekday/time-slot buckets, rankings with movement, number ones, streaks, decades,
+        /// genre river, chart races, seasons, devices and skips ("stats-v2").
+        /// </summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("period")]
+        public ObjectResult Period(string start = "", string end = "", string tz = "", int? tzOffset = null, string userId = "")
+        {
+            var curId = User.FindFirstValue(ClaimTypes.UserData) ?? "";
+            var args = new WebApiEventArgs("api/stats/period", curId, new Dictionary<string, object>()
+            {
+                { "start", start }, { "end", end }, { "tz", tz }, { "userId", userId }
+            });
+            var owner = StatsOwner(userId, out var denied);
+            if (owner == null) { args.SendEvent(denied!.Value?.ToString() ?? "", denied.StatusCode ?? 400, Program.mWebApi); return denied; }
+            if (!ParseSpan(start, end, tz, tzOffset, out var span, out var bad)) { args.SendEvent(bad!.Value?.ToString() ?? "", 400, Program.mWebApi); return bad; }
+            var report = StatsReports.Period(owner, span);
+            args.SendEvent("Period report sent", 200, Program.mWebApi);
+            return new ObjectResult(report) { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// Moments for a period ("stats-v2"): quick obsessions, loops, comebacks, fresh finds, play milestones, the
+        /// longest session, and the listening tags earned.
+        /// </summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("highlights")]
+        public ObjectResult Highlights(string start = "", string end = "", string tz = "", int? tzOffset = null, string userId = "")
+        {
+            var curId = User.FindFirstValue(ClaimTypes.UserData) ?? "";
+            var args = new WebApiEventArgs("api/stats/highlights", curId, new Dictionary<string, object>()
+            {
+                { "start", start }, { "end", end }, { "tz", tz }, { "userId", userId }
+            });
+            var owner = StatsOwner(userId, out var denied);
+            if (owner == null) { args.SendEvent(denied!.Value?.ToString() ?? "", denied.StatusCode ?? 400, Program.mWebApi); return denied; }
+            if (!ParseSpan(start, end, tz, tzOffset, out var span, out var bad)) { args.SendEvent(bad!.Value?.ToString() ?? "", 400, Program.mWebApi); return bad; }
+            var report = StatsReports.Moments(owner, span);
+            args.SendEvent("Highlights sent", 200, Program.mWebApi);
+            return new ObjectResult(report) { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// Collection progress for a period ("stats-v2"): how much of their top artists' catalogs the listener has
+        /// heard, albums finished in order (this period, ever, and on the server), and ratings against plays.
+        /// </summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("collection")]
+        public ObjectResult Collection(string start = "", string end = "", string tz = "", int? tzOffset = null, string userId = "")
+        {
+            var curId = User.FindFirstValue(ClaimTypes.UserData) ?? "";
+            var args = new WebApiEventArgs("api/stats/collection", curId, new Dictionary<string, object>()
+            {
+                { "start", start }, { "end", end }, { "tz", tz }, { "userId", userId }
+            });
+            var owner = StatsOwner(userId, out var denied);
+            if (owner == null) { args.SendEvent(denied!.Value?.ToString() ?? "", denied.StatusCode ?? 400, Program.mWebApi); return denied; }
+            if (!ParseSpan(start, end, tz, tzOffset, out var span, out var bad)) { args.SendEvent(bad!.Value?.ToString() ?? "", 400, Program.mWebApi); return bad; }
+            var report = StatsReports.CollectionReport(owner, span);
+            args.SendEvent("Collection progress sent", 200, Program.mWebApi);
+            return new ObjectResult(report) { StatusCode = 200 };
+        }
+
         private readonly ILogger<StatsController> _logger;
 
         public StatsController(ILogger<StatsController> logger)
@@ -699,7 +798,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("recent-tracks")]
-        public ObjectResult RecentTracks(string userId = "", string device = "", int page = 0, int count = 100)
+        public ObjectResult RecentTracks(string userId = "", string device = "", int page = 0, int count = 100, bool includeSkips = false)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -723,7 +822,10 @@ namespace MelonWebApi.Controllers
             var user = UsersCollection.Find(uFilter).FirstOrDefault();
 
             var statFilter = Builders<PlayStat>.Filter.Regex(x => x.Device, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(device ?? ""), "i"));
-            statFilter = statFilter & Builders<PlayStat>.Filter.Eq(x => x.Type, "Play");
+            // Skips only when asked, so older clients still see plays alone.
+            statFilter = statFilter & (includeSkips
+                ? Builders<PlayStat>.Filter.In(x => x.Type, new[] { "Play", "Skip" })
+                : Builders<PlayStat>.Filter.Eq(x => x.Type, "Play"));
             if (user == null)
             {
                 args.SendEvent("User not found", 404, Program.mWebApi);
@@ -752,7 +854,7 @@ namespace MelonWebApi.Controllers
 
             // A deleted track keeps its place in history, marked as removed.
             var removed = LibraryEditor.RemovedIds(recentStats.Select(s => s.TrackId).Distinct());
-            var tracks = recentStats.Select(stat => new { stat.TrackId, stat.LogDate, Removed = removed.Contains(stat.TrackId) });
+            var tracks = recentStats.Select(stat => new { stat.TrackId, stat.LogDate, Removed = removed.Contains(stat.TrackId), stat.Device, stat.Type });
 
             args.SendEvent("Recent tracks sent", 200, Program.mWebApi);
             return new ObjectResult(tracks) { StatusCode = 200 };
