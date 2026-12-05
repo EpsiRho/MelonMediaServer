@@ -28,7 +28,7 @@ public static partial class StatsReports
     public sealed record Coverage(int Heard, int Total);
     public sealed record ArtistDive(
         string Id, string Name, int Rank, int Plays, double Percent, Coverage Tracks, Coverage Albums, Coverage Singles,
-        string? FirstListen, Ranked? MostPlayed, Ranked[] Albums);
+        string? FirstListen, Ranked? MostPlayed, Ranked[] TopAlbums);
     public sealed record Completion(string Id, string Name, string Subtitle, string Day, int Times);
     public sealed record RatedRow(string Id, string Name, string Subtitle, double Stars, int Plays, int PlaysEver);
 
@@ -248,7 +248,7 @@ public static partial class StatsReports
         // Ratings: the listener's song ratings (0-10, two per star) against plays.
         var f = Builders<BsonDocument>.Filter;
         var rated = new List<(string id, double stars)>();
-        foreach (var d in Db.GetCollection<BsonDocument>("Tracks").Find(f.ElemMatch<BsonDocument>("Ratings", new BsonDocument { { "UserId", userId }, { "Value", new BsonDocument("$gt", 0) } }))
+        foreach (var d in Db.GetCollection<BsonDocument>("Tracks").Find(new BsonDocument("Ratings", new BsonDocument("$elemMatch", new BsonDocument { { "UserId", userId }, { "Value", new BsonDocument("$gt", 0) } })))
                      .Project(Builders<BsonDocument>.Projection.Include("Ratings")).ToEnumerable())
         {
             var r = Docs(d, "Ratings").FirstOrDefault(x => Str(x, "UserId") == userId);
