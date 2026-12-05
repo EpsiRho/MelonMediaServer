@@ -15,8 +15,8 @@ public static partial class StatsReports
     /// <summary>Totals for one period.</summary>
     public sealed record Totals(double Minutes, int Plays, int Skips, int Tracks, int Albums, int Artists, int Genres, int ActiveDays);
 
-    /// <summary>One local day. Date is yyyy-MM-dd.</summary>
-    public sealed record DayRow(string Date, double Minutes, int Plays, int Skips);
+    /// <summary>One local day. Date is yyyy-MM-dd; TopTrackId is the song played most that day ("" if none).</summary>
+    public sealed record DayRow(string Date, double Minutes, int Plays, int Skips, string TopTrackId);
 
     /// <summary>A song, album, artist or genre in a ranking. PrevRank is its place in the period before (null: unranked there).</summary>
     public sealed record Ranked(string Id, string Name, string Subtitle, int Plays, double Minutes, int Rank, int? PrevRank);
@@ -413,7 +413,11 @@ public static partial class StatsReports
             var i = (int)(p.Local.Date - span.PrevStartDay).TotalDays;
             if (i >= 0 && i < span.Days) prevDaily[i] += p.Minutes;
         }
-        for (var i = 0; i < span.Days; i++) daily[i] = new DayRow(Day(span.StartDay.AddDays(i)), Math.Round(dMin[i], 1), dPlays[i], dSkips[i]);
+        var dayTop = new string[span.Days];
+        foreach (var g in cur.Where(p => !p.Skip && p.TrackId.Length > 0).GroupBy(p => (int)(p.Local.Date - span.StartDay).TotalDays))
+            if (g.Key >= 0 && g.Key < span.Days)
+                dayTop[g.Key] = g.GroupBy(p => p.TrackId).OrderByDescending(t => t.Count()).ThenBy(t => t.Key, StringComparer.Ordinal).First().Key;
+        for (var i = 0; i < span.Days; i++) daily[i] = new DayRow(Day(span.StartDay.AddDays(i)), Math.Round(dMin[i], 1), dPlays[i], dSkips[i], dayTop[i] ?? "");
 
         // Rankings, this period vs the last.
         var kinds = new[] { Kind.Track, Kind.Album, Kind.Artist, Kind.Genre };
