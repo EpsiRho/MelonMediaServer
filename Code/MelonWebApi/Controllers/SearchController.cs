@@ -34,11 +34,12 @@ namespace MelonWebApi.Controllers
         /// the user's token. "album-art-delete": api/art/delete/album-art. "mix-moderation": admins can rename, describe,
         /// tag and delete other users' playlists, collections and queues. "lyrics-edit": Lyrics on api/update/track.
         /// "edit-links": Variants on api/update/album and ConnectedArtists on api/update/artist. "track-links": NextTrack
-        /// on api/update/track (and chapters through Chapters there, sorted and given ids).
+        /// on api/update/track (and chapters through Chapters there, sorted and given ids). "album-art-to-tracks": setting
+        /// an album's default art also makes it the default of its songs that have pictures of their own.
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("features")]
-        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist", "queue-last-listen", "rating-sort", "search-total", "artist-partial-edit", "playlist-import-id", "mix-details", "mix-library", "playlist-find", "mix-art", "art-keys", "art-default", "art-user-default", "album-art-delete", "mix-moderation", "lyrics-edit", "edit-links", "track-links", "art-user-picks" }) { StatusCode = 200 };
+        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist", "queue-last-listen", "rating-sort", "search-total", "artist-partial-edit", "playlist-import-id", "mix-details", "mix-library", "playlist-find", "mix-art", "art-keys", "art-default", "art-user-default", "album-art-delete", "mix-moderation", "lyrics-edit", "edit-links", "track-links", "album-art-to-tracks", "stats-v2", "art-user-picks" }) { StatusCode = 200 };
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("tracks")]

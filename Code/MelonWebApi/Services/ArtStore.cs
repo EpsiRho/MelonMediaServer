@@ -542,11 +542,55 @@ internal static class ArtStore
         }
         if (pos < 0) throw new ArtException(404, "That picture wasn't found");
         if (kind == ArtKind.Album)
+        {
             await Albums.UpdateOneAsync(a => a._id == id, Builders<Album>.Update.Set(a => a.AlbumArtDefault, pos));
+            var chosen = ReadUploaded(kind, paths[pos]);
+            if (chosen != null) await FollowAlbumDefault(id, chosen);
+        }
         else
             await Artists.UpdateOneAsync(a => a._id == id, Builders<Artist>.Update.Set(ArtistSlots[kind].Selected, pos));
         return $"up:{paths[pos]}";
     });
+
+    /// <summary>
+    /// After an album's default changes, its songs that carry pictures of their own show the new cover too: each one's
+    /// default becomes that picture, embedded in the file first when it isn't there yet. Songs without pictures of
+    /// their own already show the album's, so their files aren't touched.
+    /// </summary>
+    private static async Task FollowAlbumDefault(string albumId, Picture picture)
+    {
+        var hash = Hash(picture.Bytes);
+        foreach (var track in AlbumTracks(albumId))
+        {
+            try
+            {
+                var file = new ATL.Track(track.Path);
+                var pics = file.EmbeddedPictures ?? [];
+                if (pics.Count == 0) continue;
+                int at = pics.ToList().FindIndex(p => Hash(p.PictureData) == hash);
+                if (at < 0)
+                {
+                    // Same placement as Add: after the others, so no existing picture is replaced.
+                    int next = pics.Where(p => p.PicType == ATL.PictureInfo.PIC_TYPE.Generic).Select(p => p.Position).DefaultIfEmpty(0).Max() + 1;
+                    file.EmbeddedPictures.Add(ATL.PictureInfo.fromBinaryData(picture.Bytes, ATL.PictureInfo.PIC_TYPE.Generic,
+                        ATL.AudioData.MetaDataIOFactory.TagType.ANY, null, next));
+                    if (!file.Save()) continue;
+                    var now = Embedded(track);
+                    at = now.ToList().FindIndex(p => Hash(p.PictureData) == hash);
+                    if (at < 0) continue;
+                    await Tracks.UpdateOneAsync(t => t._id == track._id, Builders<Track>.Update.Set(t => t.TrackArtCount, now.Count)
+                                                                                                .Set(t => t.LastModified, File.GetLastWriteTimeUtc(track.Path)));
+                }
+                if (at != track.TrackArtDefault)
+                    await Tracks.UpdateOneAsync(t => t._id == track._id, Builders<Track>.Update.Set(t => t.TrackArtDefault, at));
+            }
+            catch (Exception ex)
+            {
+                // One unwritable file shouldn't undo the album's new default.
+                Serilog.Log.Warning("Couldn't give {Path} its album's new cover: {Error}", track.Path, ex.Message);
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ each user's pick
 
