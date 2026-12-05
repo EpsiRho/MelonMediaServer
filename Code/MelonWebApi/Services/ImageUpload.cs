@@ -17,13 +17,16 @@ internal static class ImageUpload
     // Guards against decompression bombs: a tiny PNG can claim 50,000×50,000 pixels.
     private const long MaxSourcePixels = 100L * 1000 * 1000;
 
-    public sealed record Result(byte[] Bytes, string Extension, string Mime);
+    /// <param name="Animated">A GIF or WebP animation kept as uploaded (see <see cref="AnimatedArt"/>).</param>
+    public sealed record Result(byte[] Bytes, string Extension, string Mime, bool Animated = false);
 
     /// <summary>
     /// The decoded and re-encoded picture, or null with the reason in <c>Error</c> when the upload isn't acceptable.
     /// <paramref name="forceJpeg"/> always writes JPEG (for files read back under a fixed name, like the default artwork).
+    /// With <paramref name="allowAnimated"/>, an animated GIF or WebP is checked and kept as is instead of being flattened
+    /// to its first frame (only for art kept in Melon's own store, never for art written into audio files).
     /// </summary>
-    public static async Task<(Result? Image, string? Error)> Read(IFormFile? file, bool forceJpeg = false)
+    public static async Task<(Result? Image, string? Error)> Read(IFormFile? file, bool forceJpeg = false, bool allowAnimated = false)
     {
         if (file == null || file.Length == 0) return (null, "No image");
         long max = MaxBytes;
@@ -38,7 +41,15 @@ internal static class ImageUpload
             source = ms.ToArray();
         }
 
-        try { return (Encode(source, forceJpeg), null); }
+        try
+        {
+            if (allowAnimated && !forceJpeg)
+            {
+                var animation = AnimatedArt.Check(source);
+                if (animation != null) return (animation, null);
+            }
+            return (Encode(source, forceJpeg), null);
+        }
         catch (InvalidDataException e) { return (null, e.Message); }
         catch (Exception) { return (null, "Not a supported image"); }
     }

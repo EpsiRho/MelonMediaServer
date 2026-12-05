@@ -308,7 +308,9 @@ internal static class ArtStore
     private static ArtItem Item(string key, string source, byte[] bytes, string mime, int? index = null, string? trackId = null, bool canDelete = false)
     {
         var (w, h) = SizeOf(bytes);
-        return new ArtItem { Key = key, Source = source, Index = index, TrackId = trackId, Mime = mime, Width = w, Height = h, Bytes = bytes.LongLength, CanDelete = canDelete };
+        int frames = AnimatedArt.Frames(bytes);
+        return new ArtItem { Key = key, Source = source, Index = index, TrackId = trackId, Mime = AnimatedArt.MimeOf(bytes) ?? mime, Width = w, Height = h,
+            Bytes = bytes.LongLength, CanDelete = canDelete, Animated = frames > 1, Frames = frames > 1 ? frames : null };
     }
 
     /// <summary>Every picture the item could show. Albums list uploaded art, then pictures in their files, folder covers and a fetched cover.</summary>
@@ -555,10 +557,16 @@ internal static class ArtStore
     /// <summary>
     /// After an album's default changes, its songs that carry pictures of their own show the new cover too: each one's
     /// default becomes that picture, embedded in the file first when it isn't there yet. Songs without pictures of
-    /// their own already show the album's, so their files aren't touched.
+    /// their own already show the album's, so their files aren't touched. An animated cover goes in as its first frame.
     /// </summary>
     private static async Task FollowAlbumDefault(string albumId, Picture picture)
     {
+        // Animated covers stay in Melon's store; audio files get the still first frame.
+        if (AnimatedArt.IsAnimated(picture.Bytes))
+        {
+            try { var still = AnimatedArt.Still(picture.Bytes); picture = new Picture(still.Bytes, still.Mime); }
+            catch (Exception) { return; }
+        }
         var hash = Hash(picture.Bytes);
         foreach (var track in AlbumTracks(albumId))
         {

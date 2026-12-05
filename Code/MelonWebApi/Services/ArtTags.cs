@@ -13,11 +13,12 @@ internal static class ArtTags
     /// <summary>Same size buckets as <see cref="ArtResizer"/>, so sizes that send the same picture share a tag.</summary>
     private static readonly int[] Buckets = [64, 128, 256, 512, 1024, ArtResizer.MaxSize];
 
-    public static EntityTagHeaderValue For(byte[] source, int size)
+    /// <param name="variant">"" for the picture as stored, "a" for an animation sent whole, "s" for its still first frame.</param>
+    public static EntityTagHeaderValue For(byte[] source, int size, string variant = "")
     {
         var hash = Convert.ToHexString(SHA1.HashData(source))[..20].ToLowerInvariant();
-        var bucket = size <= 0 ? 0 : Buckets.FirstOrDefault(b => b >= size, ArtResizer.MaxSize);
-        return new EntityTagHeaderValue($"\"{hash}-{bucket}\"");
+        var bucket = size <= 0 || variant == "a" ? 0 : Buckets.FirstOrDefault(b => b >= size, ArtResizer.MaxSize);
+        return new EntityTagHeaderValue($"\"{hash}-{bucket}{variant}\"");
     }
 
     /// <summary>True when the request's If-None-Match names this tag (or is "*").</summary>

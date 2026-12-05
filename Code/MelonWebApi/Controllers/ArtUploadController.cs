@@ -135,7 +135,9 @@ namespace MelonWebApi.Controllers
         /// <summary>
         /// Adds a picture through <see cref="ArtStore"/>: files are named after their content, so a delete can't free a
         /// name that a later upload would reuse for a different picture. The new picture's key is in the
-        /// <c>X-Art-Key</c> response header, ready for <c>api/art/default</c>.
+        /// <c>X-Art-Key</c> response header, ready for <c>api/art/default</c>. Album and artist art may be an animated GIF
+        /// or WebP (kept as is, see <see cref="AnimatedArt"/>); track art goes into the audio file, so an animation is
+        /// flattened to its first frame there.
         /// </summary>
         private async Task<ObjectResult> AddArt(string route, ArtKind kind, string id, IFormFile image, string done)
         {
@@ -144,7 +146,7 @@ namespace MelonWebApi.Controllers
                 {
                     { "id", id }
                 });
-            var (picture, error) = await ImageUpload.Read(image);
+            var (picture, error) = await ImageUpload.Read(image, allowAnimated: kind != ArtKind.Track);
             if (picture == null)
             {
                 args.SendEvent(error, 400, Program.mWebApi);
@@ -153,6 +155,7 @@ namespace MelonWebApi.Controllers
             try
             {
                 var key = await ArtStore.Add(kind, id, picture);
+                if (picture.Animated) Response.Headers["X-Art-Animated"] = "true";
                 Response.Headers["X-Art-Key"] = key;
                 args.SendEvent(done, 200, Program.mWebApi);
                 return new ObjectResult(done) { StatusCode = 200 };
@@ -384,7 +387,8 @@ namespace MelonWebApi.Controllers
         /// </summary>
         private static async Task<(string Name, ObjectResult Failed)> SaveImage(IFormFile image, string folder, string stem, WebApiEventArgs args, bool forceJpeg = false, string extension = null)
         {
-            var (picture, error) = await ImageUpload.Read(image, forceJpeg);
+            // Playlist, collection and profile pictures live only in Melon's store, so they may be animated.
+            var (picture, error) = await ImageUpload.Read(image, forceJpeg, allowAnimated: !forceJpeg);
             if (picture == null)
             {
                 args.SendEvent(error, 400, Program.mWebApi);

@@ -21,14 +21,16 @@ internal static class ArtResizer
     /// <summary>
     /// The picture fitted within <paramref name="size"/>×<paramref name="size"/> pixels (aspect kept). Pictures already
     /// that small, sizes of 0 or less, and anything that can't be decoded come back unchanged.
+    /// With <paramref name="still"/> (animated art for a client that didn't ask for animation) the first frame is always
+    /// re-encoded as a still JPEG or PNG, at full size when <paramref name="size"/> is 0.
     /// </summary>
-    public static async Task<(byte[] Bytes, string Mime)> Fit(byte[] source, string mime, int size)
+    public static async Task<(byte[] Bytes, string Mime)> Fit(byte[] source, string mime, int size, bool still = false)
     {
-        if (size <= 0 || source.Length == 0) return (source, mime);
+        if (source.Length == 0 || (size <= 0 && !still)) return (source, mime);
         // Snap up to a few fixed sizes so callers can't force a fresh decode + encode with every distinct number.
-        size = Buckets.FirstOrDefault(b => b >= size, MaxSize);
+        size = size <= 0 ? 0 : Buckets.FirstOrDefault(b => b >= size, MaxSize);
         var hash = Convert.ToHexString(SHA1.HashData(source))[..20];
-        var key = $"{hash}_{size}";
+        var key = still ? $"{hash}_{size}_still" : $"{hash}_{size}";
         foreach (var ext in new[] { "jpg", "png" })
         {
             var hit = Path.Combine(Dir, $"{key}.{ext}");
@@ -41,12 +43,12 @@ internal static class ArtResizer
             }
             catch { break; } // being replaced / trimmed right now: make it again
         }
-        var lazy = _inflight.GetOrAdd(key, k => new Lazy<Task<(byte[], string)>>(() => Task.Run(() => Make(source, mime, size, k))));
+        var lazy = _inflight.GetOrAdd(key, k => new Lazy<Task<(byte[], string)>>(() => Task.Run(() => Make(source, mime, size, k, still))));
         try { return await lazy.Value; }
         finally { if (lazy.Value.IsCompleted) _inflight.TryRemove(key, out _); }
     }
 
-    private static (byte[] Bytes, string Mime) Make(byte[] source, string mime, int size, string key)
+    private static (byte[] Bytes, string Mime) Make(byte[] source, string mime, int size, string key, bool still)
     {
         try
         {
@@ -57,7 +59,11 @@ internal static class ArtResizer
             // Sideways-stored photos (EXIF orientation 5–8) swap width and height once turned upright.
             bool swap = codec.EncodedOrigin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
             int upW = swap ? info.Height : info.Width, upH = swap ? info.Width : info.Height;
-            if (Math.Max(upW, upH) <= size) return (source, mime);
+            if (size <= 0 || Math.Max(upW, upH) <= size)
+            {
+                if (!still) return (source, mime);
+                size = Math.Max(upW, upH); // a still frame at the animation's own size
+            }
 
             double k = (double)size / Math.Max(upW, upH);
             int outW = Math.Max(1, (int)Math.Round(upW * k)), outH = Math.Max(1, (int)Math.Round(upH * k));
@@ -68,7 +74,7 @@ internal static class ArtResizer
             bool opaque = info.AlphaType == SKAlphaType.Opaque;
             var decodeInfo = new SKImageInfo(scaled.Width, scaled.Height, SKColorType.Rgba8888, opaque ? SKAlphaType.Opaque : SKAlphaType.Premul);
             using var decoded = new SKBitmap(decodeInfo);
-            var result = codec.GetPixels(decodeInfo, decoded.GetPixels());
+            var result = codec.GetPixels(decodeInfo, decoded.GetPixels(), new SKCodecOptions(0)); // first frame of an animation
             if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return (source, mime);
 
             using var surface = SKSurface.Create(new SKImageInfo(outW, outH, SKColorType.Rgba8888, decodeInfo.AlphaType));
