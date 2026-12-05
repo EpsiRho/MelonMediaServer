@@ -176,7 +176,10 @@
             JPEG or PNG unless you add <code>animated=true</code>, so apps that
             don't know about animation keep working. With
             <code>animated=true</code> you get the original GIF or WebP, at its
-            own size (<code>size</code> is ignored for animations). Either way,
+            own size (<code>size</code> is ignored for animations). Apps that can
+            only play some formats can list them instead, like
+            <code>animated=gif</code>: a WebP animation then still comes as its
+            first frame. Either way,
             an <code>X-Art-Animated: true</code> header tells you it moves.
           </li>
           <li>

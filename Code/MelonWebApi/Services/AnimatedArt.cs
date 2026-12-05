@@ -52,6 +52,19 @@ internal static class AnimatedArt
         });
     }
 
+    /// <summary>
+    /// Whether a download's <c>animated</c> parameter asks for this animation whole: "true"/"1"/"yes" for any, or a
+    /// list of formats ("gif", "gif,webp") the client can play.
+    /// </summary>
+    public static bool Wanted(string? animated, byte[] bytes)
+    {
+        if (string.IsNullOrWhiteSpace(animated)) return false;
+        var a = animated.Trim().ToLowerInvariant();
+        if (a is "true" or "1" or "yes") return true;
+        var format = MimeOf(bytes)?.Replace("image/", "");
+        return format != null && a.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Contains(format);
+    }
+
     /// <summary>How many frames a picture has (1 for still pictures and anything unreadable).</summary>
     public static int Frames(byte[] bytes)
     {

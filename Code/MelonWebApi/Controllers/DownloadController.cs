@@ -287,39 +287,42 @@ namespace MelonWebApi.Controllers
         /// Animated art (GIF/WebP, flag "animated-art") is sent whole, at its own size, only when the client asks with
         /// <paramref name="animated"/>; otherwise its still first frame goes out as JPEG or PNG, so older clients never
         /// see a GIF. The <c>X-Art-Animated: true</c> header marks an animation in either case.
+        /// <paramref name="animated"/> is "true" for any animation, or the formats the client can play ("gif",
+        /// "gif,webp"): an animation in another format comes as its still frame.
         /// </para>
         /// </summary>
-        private async Task<IActionResult> Art(byte[] bytes, string mime, int size, bool animated = false)
+        private async Task<IActionResult> Art(byte[] bytes, string mime, int size, string animated = "")
         {
             bool isAnimation = Services.AnimatedArt.IsAnimated(bytes);
-            var variant = !isAnimation ? "" : animated ? "a" : "s";
+            bool whole = isAnimation && Services.AnimatedArt.Wanted(animated, bytes);
+            var variant = !isAnimation ? "" : whole ? "a" : "s";
             var etag = Services.ArtTags.For(bytes, size, variant);
             Response.Headers.CacheControl = "private, no-cache";
             Response.Headers.ETag = etag.ToString();
             if (isAnimation) Response.Headers["X-Art-Animated"] = "true";
             if (Services.ArtTags.Matches(Request, etag)) return StatusCode(StatusCodes.Status304NotModified);
-            if (isAnimation && animated) return File(bytes, Services.AnimatedArt.MimeOf(bytes) ?? mime);
+            if (whole) return File(bytes, Services.AnimatedArt.MimeOf(bytes) ?? mime);
             var (data, type) = await Services.ArtResizer.Fit(bytes, mime, size, still: isAnimation);
             return File(data, type);
         }
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("track-art")]
-        public Task<IActionResult> DownloadTrackArt(string id, int index = -1, int size = 0, string key = "", bool animated = false) =>
+        public Task<IActionResult> DownloadTrackArt(string id, int index = -1, int size = 0, string key = "", string animated = "") =>
             LibraryArt("track-art", Services.ArtKind.Track, id, index, key, size, fallback: true, animated);
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("album-art")]
-        public Task<IActionResult> DownloadAlbumArt(string id, int index = -1, int size = 0, string key = "", bool animated = false) =>
+        public Task<IActionResult> DownloadAlbumArt(string id, int index = -1, int size = 0, string key = "", string animated = "") =>
             LibraryArt("album-art", Services.ArtKind.Album, id, index, key, size, fallback: true, animated);
 
         /// <summary>The usual cover image in a folder; see <see cref="ArtImages.FolderCover"/>.</summary>
         internal static string FolderCover(string dir) => ArtImages.FolderCover(dir);
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-pfp")]
-        public Task<IActionResult> DownloadArtistPfp(string id, int index = -1, int size = 0, string key = "", bool animated = false) =>
+        public Task<IActionResult> DownloadArtistPfp(string id, int index = -1, int size = 0, string key = "", string animated = "") =>
             LibraryArt("artist-pfp", Services.ArtKind.ArtistPfp, id, index, key, size, fallback: true, animated);
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-banner")]
-        public Task<IActionResult> DownloadArtistBanner(string id, int index = -1, int size = 0, string key = "", bool animated = false) =>
+        public Task<IActionResult> DownloadArtistBanner(string id, int index = -1, int size = 0, string key = "", string animated = "") =>
             LibraryArt("artist-banner", Services.ArtKind.ArtistBanner, id, index, key, size, fallback: true, animated);
         /// <summary>
         /// An artist's logo, on a transparent background, fitted within size×size when <paramref name="size"/> is set.
@@ -330,7 +333,7 @@ namespace MelonWebApi.Controllers
         /// <param name="size">The largest width or height to send, or 0 for the original.</param>
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-logo")]
-        public Task<IActionResult> DownloadArtistLogo(string id, int index = -1, int size = 0, string key = "", bool animated = false) =>
+        public Task<IActionResult> DownloadArtistLogo(string id, int index = -1, int size = 0, string key = "", string animated = "") =>
             LibraryArt("artist-logo", Services.ArtKind.ArtistLogo, id, index, key, size, fallback: false, animated);
 
         /// <summary>
@@ -342,7 +345,7 @@ namespace MelonWebApi.Controllers
         /// <param name="size">The largest width or height to send, or 0 for the original.</param>
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("artist-landscape")]
-        public Task<IActionResult> DownloadArtistLandscape(string id, int index = -1, int size = 0, string key = "", bool animated = false) =>
+        public Task<IActionResult> DownloadArtistLandscape(string id, int index = -1, int size = 0, string key = "", string animated = "") =>
             LibraryArt("artist-landscape", Services.ArtKind.ArtistLandscape, id, index, key, size, fallback: true, animated);
 
         /// <summary>
@@ -351,7 +354,7 @@ namespace MelonWebApi.Controllers
         /// Melon's default artwork when there's none, or 404 when <paramref name="fallback"/> is off (logos, so clients
         /// can show the name as text).
         /// </summary>
-        private async Task<IActionResult> LibraryArt(string route, Services.ArtKind kind, string id, int index, string key, int size, bool fallback, bool animated = false)
+        private async Task<IActionResult> LibraryArt(string route, Services.ArtKind kind, string id, int index, string key, int size, bool fallback, string animated = "")
         {
             var curId = User.FindFirstValue(ClaimTypes.UserData);
             var args = new WebApiEventArgs($"api/download/{route}", curId, new Dictionary<string, object>()
@@ -384,7 +387,7 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin,User,Pass")]
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("user-pfp")]
-        public async Task<IActionResult> DownloadUserPfp(string id, int size = 0, bool animated = false)
+        public async Task<IActionResult> DownloadUserPfp(string id, int size = 0, string animated = "")
         {
             var curId = User.FindFirstValue(ClaimTypes.UserData);
             id = string.IsNullOrEmpty(id) ? curId : id;
@@ -411,7 +414,7 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin,User,Pass")]
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("playlist-art")]
-        public async Task<IActionResult> DownloadPlaylistArt(string id, int size = 0, bool animated = false)
+        public async Task<IActionResult> DownloadPlaylistArt(string id, int size = 0, string animated = "")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -449,7 +452,7 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin,User,Pass")]
         [EnableRateLimiting(Program.AnonymousArtRateLimit)]
         [HttpGet("collection-art")]
-        public async Task<IActionResult> DownloadCollectionArt(string id, int size = 0, bool animated = false)
+        public async Task<IActionResult> DownloadCollectionArt(string id, int size = 0, string animated = "")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
