@@ -43,6 +43,13 @@ namespace Melon.Models
         public bool IsUserPick { get; set; }
         /// <summary>Admins can delete it (uploaded art, and pictures embedded in a track's own file).</summary>
         public bool CanDelete { get; set; }
+        /// <summary>
+        /// An animated GIF or WebP. Downloads send its still first frame unless <c>animated=true</c> is passed
+        /// (server flag "animated-art").
+        /// </summary>
+        public bool Animated { get; set; }
+        /// <summary>How many frames an animation has; null for still pictures.</summary>
+        public int? Frames { get; set; }
     }
 
     /// <summary>One of the calling user's picks, as <c>api/art/user-picks</c> lists them.</summary>

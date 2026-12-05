@@ -151,6 +151,42 @@
           no 3rd picture, you get the default artwork.
         </p>
 
+        <h2 id="animated-artwork">Animated Artwork</h2>
+        <p>
+          Album covers, all four kinds of artist art, playlist and collection
+          art, and profile pictures can be animated GIFs or WebPs. Servers that
+          can do this list <code>animated-art</code> in
+          <code>/api/search/features</code>.
+        </p>
+        <ul>
+          <li>
+            Animations are kept exactly as uploaded, in Melon's own folders.
+            They're never written into music files: most players only show the
+            first frame of a GIF in a tag, and MP4 files can't hold one at all.
+            Uploading an animation as track art keeps just its first frame, and
+            when an animated cover becomes an album's default, its songs' files
+            get the first frame too.
+          </li>
+          <li>
+            An upload can be at most 2048 pixels on its longest side and 2000
+            frames, and long, large animations are refused so phones can play them.
+          </li>
+          <li>
+            Every art download sends the <strong>first frame</strong> as a still
+            JPEG or PNG unless you add <code>animated=true</code>, so apps that
+            don't know about animation keep working. With
+            <code>animated=true</code> you get the original GIF or WebP, at its
+            own size (<code>size</code> is ignored for animations). Apps that can
+            only play some formats can list them instead, like
+            <code>animated=gif</code>: a WebP animation then still comes as its
+            first frame. Either way,
+            an <code>X-Art-Animated: true</code> header tells you it moves.
+          </li>
+          <li>
+            <code>/api/art/list</code> marks each picture with
+            <code>animated</code> and <code>frames</code>.
+          </li>
+        </ul>
         <h2 id="default-artwork">Default Artwork</h2>
         <p>
           Melon's default image is built into Melon itself, so it can't be
