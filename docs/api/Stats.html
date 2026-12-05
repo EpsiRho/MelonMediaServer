@@ -128,6 +128,18 @@
             <td>A full listening report for any range of days, compared with the range right before it (stats-v2).</td>
             <td>Admin, User, Pass</td>
           </tr>
+          <tr>
+            <td><code>/api/stats/highlights</code></td>
+            <td>GET</td>
+            <td>Moments in a range of days: quick obsessions, loops, comebacks, fresh finds, milestones and listening tags (stats-v2).</td>
+            <td>Admin, User, Pass</td>
+          </tr>
+          <tr>
+            <td><code>/api/stats/collection</code></td>
+            <td>GET</td>
+            <td>Collection progress: artist catalog coverage, albums finished in order, ratings against plays (stats-v2).</td>
+            <td>Admin, User, Pass</td>
+          </tr>
         </tbody>
       </table>
       <hr />
@@ -475,6 +487,21 @@
         <code>decades</code>, <code>averageYear</code>, <code>genres</code> (genre river), <code>race</code> (top-10 at up to 30 steps
         for songs, albums, artists), <code>seasons</code>, <code>devices</code>, <code>neverSkipped</code> and <code>mostSkipped</code>.</p>
       <p><strong>Responses</strong>: 200 report; 400 bad dates; 401 another listener's private stats; 404 user not found.</p>
+      <hr />
+      <h3 id="get-highlights">Get Highlights</h3>
+      <p>Takes the same <code>start</code>, <code>end</code>, <code>tz</code>, <code>tzOffset</code> and <code>userId</code> as
+        <a href="#get-period">Get Period Report</a> and returns: <code>obsessions</code> (a song with 5+ plays or an album with 8+ on one day
+        holding 60% or more of its plays in the period), <code>loops</code> (a song 3+ times back to back) and <code>bigLoops</code> (5+),
+        <code>comebacks</code> (back after 60+ days), <code>freshFinds</code> (artists first played this period, with the hook song) and
+        <code>freshShare</code>, <code>milestones</code> (1st, 100th, 250th, 500th, 1,000th, 2,500th and every 5,000th play),
+        <code>playsBefore</code>, <code>playsEver</code>, <code>longestSessionMinutes</code>, and <code>tags</code> earned (id, name, reason).</p>
+      <hr />
+      <h3 id="get-collection">Get Collection Progress</h3>
+      <p>Same parameters. Returns <code>artists</code> (the period's top 25 artists by share of their songs heard, all time up to
+        <code>end</code>, with album and single coverage, first listen, most played song and top albums this period),
+        <code>completions</code> (albums of 3+ songs played start to finish in order this period), <code>completedInPeriod</code>,
+        <code>completedEver</code>, <code>albumsOnServer</code>, and ratings against plays: <code>lovedButQuiet</code> (4.5+ stars, at most one play this period),
+        <code>playedButUnrated</code> and <code>topRated</code>.</p>
       <hr />
       <h3 id="get-recent-tracks">Get Recent Tracks</h3>
       <p>Retrieves a list of recently played tracks for a user.</p>

@@ -90,6 +90,48 @@ namespace MelonWebApi.Controllers
             return new ObjectResult(report) { StatusCode = 200 };
         }
 
+        /// <summary>
+        /// Moments for a period ("stats-v2"): quick obsessions, loops, comebacks, fresh finds, play milestones, the
+        /// longest session, and the listening tags earned.
+        /// </summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("highlights")]
+        public ObjectResult Highlights(string start = "", string end = "", string tz = "", int? tzOffset = null, string userId = "")
+        {
+            var curId = User.FindFirstValue(ClaimTypes.UserData) ?? "";
+            var args = new WebApiEventArgs("api/stats/highlights", curId, new Dictionary<string, object>()
+            {
+                { "start", start }, { "end", end }, { "tz", tz }, { "userId", userId }
+            });
+            var owner = StatsOwner(userId, out var denied);
+            if (owner == null) { args.SendEvent(denied!.Value?.ToString() ?? "", denied.StatusCode ?? 400, Program.mWebApi); return denied; }
+            if (!ParseSpan(start, end, tz, tzOffset, out var span, out var bad)) { args.SendEvent(bad!.Value?.ToString() ?? "", 400, Program.mWebApi); return bad; }
+            var report = StatsReports.Moments(owner, span);
+            args.SendEvent("Highlights sent", 200, Program.mWebApi);
+            return new ObjectResult(report) { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// Collection progress for a period ("stats-v2"): how much of their top artists' catalogs the listener has
+        /// heard, albums finished in order (this period, ever, and on the server), and ratings against plays.
+        /// </summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("collection")]
+        public ObjectResult Collection(string start = "", string end = "", string tz = "", int? tzOffset = null, string userId = "")
+        {
+            var curId = User.FindFirstValue(ClaimTypes.UserData) ?? "";
+            var args = new WebApiEventArgs("api/stats/collection", curId, new Dictionary<string, object>()
+            {
+                { "start", start }, { "end", end }, { "tz", tz }, { "userId", userId }
+            });
+            var owner = StatsOwner(userId, out var denied);
+            if (owner == null) { args.SendEvent(denied!.Value?.ToString() ?? "", denied.StatusCode ?? 400, Program.mWebApi); return denied; }
+            if (!ParseSpan(start, end, tz, tzOffset, out var span, out var bad)) { args.SendEvent(bad!.Value?.ToString() ?? "", 400, Program.mWebApi); return bad; }
+            var report = StatsReports.CollectionReport(owner, span);
+            args.SendEvent("Collection progress sent", 200, Program.mWebApi);
+            return new ObjectResult(report) { StatusCode = 200 };
+        }
+
         private readonly ILogger<StatsController> _logger;
 
         public StatsController(ILogger<StatsController> logger)
