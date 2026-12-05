@@ -609,6 +609,17 @@ internal static class ArtStore
         catch (Exception) { return null; }
     }
 
+    /// <summary>Every pick the user made that still names a picture.</summary>
+    public static List<ArtPick> UserPicks(string? userId)
+    {
+        if (string.IsNullOrEmpty(userId)) return [];
+        return PicksOf(userId).Select(kv =>
+        {
+            int bar = kv.Key.IndexOf('|');
+            return new ArtPick { Kind = kv.Key[..bar], Id = kv.Key[(bar + 1)..], Key = kv.Value };
+        }).OrderBy(p => p.Kind).ThenBy(p => p.Id).ToList();
+    }
+
     private static void ForgetPicks(ArtKind kind, string id)
     {
         // Picks are reloaded from the database on next use, so removed ones drop out for every user.
