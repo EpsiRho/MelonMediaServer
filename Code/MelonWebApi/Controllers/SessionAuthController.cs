@@ -15,6 +15,9 @@ namespace MelonWebApi.Controllers
     public sealed class TokenRequest { public string Username { get; set; } public string Password { get; set; } public string DeviceName { get; set; } }
     public sealed class RefreshRequest { public string RefreshToken { get; set; } }
     public sealed class RegisterRequest { public string InviteCode { get; set; } public string Username { get; set; } public string Password { get; set; } public string DeviceName { get; set; } }
+    public sealed class TvLinkRequest { public string DeviceName { get; set; } }
+    public sealed class TvPollRequest { public string Id { get; set; } public string Secret { get; set; } }
+    public sealed class TvDecideRequest { public string Code { get; set; } public bool Approve { get; set; } = true; }
     public sealed class RedeemLinkRequest { public string Code { get; set; } public string DeviceName { get; set; } }
     public sealed class PasswordChangeRequest { public string CurrentPassword { get; set; } public string NewPassword { get; set; } }
     public sealed class RevokeSessionRequest { public string SessionId { get; set; } }
@@ -48,7 +51,8 @@ namespace MelonWebApi.Controllers
         public IActionResult Features()
         {
             // "connection-v1": api/server/identity, api/server/connection and QR links carrying addresses (see ConnectionController).
-            return Ok(new List<string> { "stat-filters", "auth-v2", "connection-v1" });
+            // "tv-link": auth/tv-link, a TV shows a code and a signed-in device approves it.
+            return Ok(new List<string> { "stat-filters", "auth-v2", "connection-v1", "tv-link" });
         }
 
         /// <summary>
@@ -225,6 +229,62 @@ namespace MelonWebApi.Controllers
             return Ok(new { redeemed = s.Redeemed, deviceName = s.Device, expiresAt = s.ExpiresUtc });
         }
 
+        /// <summary>
+        /// TV sign-in, the reverse of device-link: a TV (no keyboard) asks for a code, shows it as text and as a QR of
+        /// <c>link</c>, and polls <c>auth/tv-link/poll</c> with its secret. A signed-in phone scans or types the code and
+        /// approves it; the TV's next poll returns its own session. Codes last 10 minutes and work once.
+        /// </summary>
+        [AllowAnonymous]
+        [EnableRateLimiting(Program.AuthRateLimit)]
+        [HttpPost("auth/tv-link")]
+        public IActionResult StartTvLink([FromBody] TvLinkRequest body)
+        {
+            try
+            {
+                var t = AuthSessions.StartTvLink(body?.DeviceName, Address);
+                string linkText = null;
+                try { linkText = Melon.LocalClasses.Networking.RemoteAccessService.BuildLink("tv", t.Code); } catch (Exception) { }
+                return Ok(new { id = t.Id, code = t.Code, secret = t.Secret, expiresAt = t.ExpiresUtc, interval = 2, link = linkText });
+            }
+            catch (InvalidOperationException ex) { return StatusCode(429, ex.Message); }
+        }
+
+        /// <summary>The TV checks in: 202 while waiting, 200 with tokens once approved (once), 410 if expired, used or turned down.</summary>
+        [AllowAnonymous]
+        [HttpPost("auth/tv-link/poll")]
+        public IActionResult PollTvLink([FromBody] TvPollRequest body)
+        {
+            var (state, issued) = AuthSessions.PollTvLink(body?.Id, body?.Secret, Address);
+            if (state == AuthSessions.TvPoll.Pending) return StatusCode(202, new { status = "pending" });
+            if (issued == null) return StatusCode(410, "This sign-in code expired or was turned down.");
+            SecurityLog.Record(SecurityEventKinds.DeviceLinkRedeemed, issued.User._id, issued.User.Username, issued.Session._id, issued.Session.DeviceName);
+            return Ok(Tokens(issued));
+        }
+
+        /// <summary>For the approving phone: which device is asking (its name and address), before approving.</summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [EnableRateLimiting(Program.AuthRateLimit)]
+        [HttpGet("auth/tv-link/check")]
+        public IActionResult CheckTvLink([FromQuery] string code)
+        {
+            var info = AuthSessions.TvLinkLookup(code);
+            if (info == null) return NotFound("This code is wrong, used or expired.");
+            return Ok(new { deviceName = info.DeviceName, address = info.Address, expiresAt = info.ExpiresUtc });
+        }
+
+        /// <summary>Approves (or, with approve=false, turns down) a TV's code. The TV is signed in to the caller's account.</summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [EnableRateLimiting(Program.AuthRateLimit)]
+        [HttpPost("auth/tv-link/approve")]
+        public IActionResult ApproveTvLink([FromBody] TvDecideRequest body)
+        {
+            var name = AuthSessions.DecideTvLink(body?.Code, CurrentUserId, User.Identity?.Name, body?.Approve ?? true);
+            if (name == null) return NotFound("This code is wrong, used or expired.");
+            if (body?.Approve ?? true)
+                SecurityLog.Record(SecurityEventKinds.TvLinkApproved, CurrentUserId, User.Identity?.Name, TokenRules.SessionId(User), name);
+            return Ok(new { deviceName = name, approved = body?.Approve ?? true });
+        }
+
         /// <summary>Pages for links opened in a browser instead of the app (no data from the request is echoed).</summary>
         [AllowAnonymous]
         [HttpGet("auth/join")]
@@ -233,6 +293,10 @@ namespace MelonWebApi.Controllers
         [AllowAnonymous]
         [HttpGet("auth/link")]
         public ContentResult LinkPage() => Page("Sign in on this device", "Open Galia on the device you want to sign in, choose <b>Sign in</b> → <b>Scan QR code</b>, and scan the code again. It expires in 2 minutes.");
+
+        [AllowAnonymous]
+        [HttpGet("auth/tv")]
+        public ContentResult TvPage() => Page("Sign in a TV", "Open Watermelon on your phone, go to <b>Settings</b> → <b>Sign in a TV</b>, and scan the code on the TV again (or type the code shown under it).");
 
         private ContentResult Page(string title, string body)
         {

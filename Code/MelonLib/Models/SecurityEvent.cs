@@ -42,6 +42,8 @@ namespace Melon.Models
         public const string SignOutEveryone = "SignOutEveryone";
         public const string DeviceLinkCreated = "DeviceLinkCreated";
         public const string DeviceLinkRedeemed = "DeviceLinkRedeemed";
+        /// <summary>A signed-in device approved a TV's sign-in code.</summary>
+        public const string TvLinkApproved = "TvLinkApproved";
         public const string AccountCreated = "AccountCreated";
         public const string AccountDeleted = "AccountDeleted";
         public const string RoleChanged = "RoleChanged";
