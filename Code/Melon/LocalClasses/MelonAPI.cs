@@ -389,7 +389,6 @@ namespace Melon.LocalClasses
             var mongoClient = StateManager.DbClient;
             var mongoDatabase = mongoClient.GetDatabase("Melon");
             var TracksCollection = mongoDatabase.GetCollection<Track>("Tracks");
-            var PlaylistsCollection = mongoDatabase.GetCollection<Playlist>("Playlists");
 
             List<FilterDefinition<Track>> AndDefs = new List<FilterDefinition<Track>>();
             foreach (var filter in AndFilters)
@@ -397,7 +396,26 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (IsUserStat(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(FuzzyText.Filter<Track>("Tracks", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
+                {
+                    // Last played, and in / not in a playlist or collection.
+                    var special = ListFilters.Build<Track>(ListFilters.Subject.Track, property, type, parsedValue, UserId);
+                    if (special == null)
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(special);
+                }
+                else if (IsUserStat(property))
                 {
                     var stat = UserStatFilter<Track>(property, type, value.ToString(), UserId);
                     if (stat == null)
@@ -405,20 +423,6 @@ namespace Melon.LocalClasses
                         return null;
                     }
                     AndDefs.Add(stat);
-                }
-                else if (property.Contains("Playlist"))
-                {
-                    if (type == "Contains")
-                    {
-                        var playlist = PlaylistsCollection.Find(Builders<Playlist>.Filter.Eq(x => x._id, value)).FirstOrDefault();
-                        if (playlist == null)
-                        {
-                            continue;
-                        }
-
-                        var tracks = playlist.Tracks.Select(x => x._id).ToList();
-                        AndDefs.Add(Builders<Track>.Filter.In(x => x._id, tracks));
-                    }
                 }
                 else if (property.Contains("TrackArtists"))
                 {
@@ -475,7 +479,26 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (IsUserStat(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(FuzzyText.Filter<Track>("Tracks", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
+                {
+                    // Last played, and in / not in a playlist or collection.
+                    var special = ListFilters.Build<Track>(ListFilters.Subject.Track, property, type, parsedValue, UserId);
+                    if (special == null)
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(special);
+                }
+                else if (IsUserStat(property))
                 {
                     var stat = UserStatFilter<Track>(property, type, value.ToString(), UserId);
                     if (stat == null)
@@ -483,20 +506,6 @@ namespace Melon.LocalClasses
                         return null;
                     }
                     OrDefs.Add(stat);
-                }
-                else if (property.Contains("Playlist"))
-                {
-                    if (type == "Contains")
-                    {
-                        var playlist = PlaylistsCollection.Find(Builders<Playlist>.Filter.Eq(x => x._id, value)).FirstOrDefault();
-                        if (playlist == null)
-                        {
-                            continue;
-                        }
-
-                        var tracks = playlist.Tracks.Select(x => x._id).ToList();
-                        OrDefs.Add(Builders<Track>.Filter.In(x => x._id, tracks));
-                    }
                 }
                 else if (property.Contains("TrackArtists"))
                 {
@@ -753,7 +762,26 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (IsUserStat(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(FuzzyText.Filter<Album>("Albums", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
+                {
+                    // Last played, and in / not in a playlist or collection.
+                    var special = ListFilters.Build<Album>(ListFilters.Subject.Album, property, type, parsedValue, UserId);
+                    if (special == null)
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(special);
+                }
+                else if (IsUserStat(property))
                 {
                     var stat = UserStatFilter<Album>(property, type, value.ToString(), UserId);
                     if (stat == null)
@@ -844,7 +872,26 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (IsUserStat(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(FuzzyText.Filter<Album>("Albums", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
+                {
+                    // Last played, and in / not in a playlist or collection.
+                    var special = ListFilters.Build<Album>(ListFilters.Subject.Album, property, type, parsedValue, UserId);
+                    if (special == null)
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(special);
+                }
+                else if (IsUserStat(property))
                 {
                     var stat = UserStatFilter<Album>(property, type, value.ToString(), UserId);
                     if (stat == null)
@@ -1114,7 +1161,26 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (IsUserStat(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(FuzzyText.Filter<Artist>("Artists", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
+                {
+                    // Last played, and in / not in a playlist or collection.
+                    var special = ListFilters.Build<Artist>(ListFilters.Subject.Artist, property, type, parsedValue, UserId);
+                    if (special == null)
+                    {
+                        return null;
+                    }
+                    AndDefs.Add(special);
+                }
+                else if (IsUserStat(property))
                 {
                     var stat = UserStatFilter<Artist>(property, type, value.ToString(), UserId);
                     if (stat == null)
@@ -1179,7 +1245,26 @@ namespace Melon.LocalClasses
                 if (!TryParseFilter(filter, out var property, out var type, out var parsedValue)) return null;
                 object value = parsedValue;
 
-                if (IsUserStat(property))
+                if (type == "Matches")
+                {
+                    // Typo-tolerant text match ("tge" finds "The"); see FuzzyText.
+                    if (IsUserStat(property) || ListFilters.Handles(property) || property.Contains("Date") || property.Contains("Modified"))
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(FuzzyText.Filter<Artist>("Artists", property, parsedValue));
+                }
+                else if (ListFilters.Handles(property))
+                {
+                    // Last played, and in / not in a playlist or collection.
+                    var special = ListFilters.Build<Artist>(ListFilters.Subject.Artist, property, type, parsedValue, UserId);
+                    if (special == null)
+                    {
+                        return null;
+                    }
+                    OrDefs.Add(special);
+                }
+                else if (IsUserStat(property))
                 {
                     var stat = UserStatFilter<Artist>(property, type, value.ToString(), UserId);
                     if (stat == null)
