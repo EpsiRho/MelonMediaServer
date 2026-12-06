@@ -25,9 +25,17 @@ namespace MelonWebApi.Middleware
             return Math.Max(1, mb) * 1024L * 1024L;
         }
 
+        /// <summary>
+        /// What a request may carry: artwork requests leave room for an animated GIF/WebP, which can't be shrunk the way
+        /// a still picture is and is checked against its own, larger limit (<see cref="MelonWebApi.Services.AnimatedArt.MaxBytes"/>).
+        /// Still pictures are still held to <see cref="Bytes"/> once read.
+        /// </summary>
+        public static long RequestBytes(UploadKind kind) =>
+            kind == UploadKind.Artwork ? Math.Max(Bytes(kind), MelonWebApi.Services.AnimatedArt.MaxBytes) : Bytes(kind);
+
         public void OnResourceExecuting(ResourceExecutingContext context)
         {
-            var limit = Bytes(kind);
+            var limit = RequestBytes(kind);
             var http = context.HttpContext;
             var size = http.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (size is { IsReadOnly: false }) size.MaxRequestBodySize = limit + Overhead;

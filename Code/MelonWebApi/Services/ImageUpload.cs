@@ -29,7 +29,8 @@ internal static class ImageUpload
     public static async Task<(Result? Image, string? Error)> Read(IFormFile? file, bool forceJpeg = false, bool allowAnimated = false)
     {
         if (file == null || file.Length == 0) return (null, "No image");
-        long max = MaxBytes;
+        // Animations get more room (AnimatedArt.MaxBytes); a still picture is held to the artwork limit once read.
+        long max = allowAnimated && !forceJpeg ? AnimatedArt.MaxBytes : MaxBytes;
         if (file.Length > max) return (null, $"Image is larger than {max / (1024 * 1024)} MB");
 
         byte[] source;
@@ -48,6 +49,7 @@ internal static class ImageUpload
                 var animation = AnimatedArt.Check(source);
                 if (animation != null) return (animation, null);
             }
+            if (source.LongLength > MaxBytes) return (null, $"Image is larger than {MaxBytes / (1024 * 1024)} MB");
             return (Encode(source, forceJpeg), null);
         }
         catch (InvalidDataException e) { return (null, e.Message); }
