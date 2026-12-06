@@ -27,14 +27,14 @@
 
         <h2 id="features">Features</h2>
 
-        <h3 id="features-listening">Listening</h3>
+        <h3 id="features-listening">Playback and Control</h3>
         <ul>
           <li>
-            <strong>Shuffle modes.</strong> Shuffle randomly, favor the tracks you
+            <strong>Shuffle modes.</strong> change how shuffle weighs items. Shuffle randomly, favor the tracks you
             love, favor ones you haven't heard much, or keep albums or artists
-            together. Track Links keep songs that flow into each other back to
+            together while shuffling. Track Links allow you to keep songs that flow into each other back to
             back, even when shuffled (like Nirvana into Mania on Madeon's Good
-            Faith). See <a href="/Guides/Shuffling.html">Shuffling</a>.
+            Faith). See <a href="/Guides/Shuffling.html">Shuffling</a> docs for more details.
           </li>
           <li>
             <strong>Queues on every device.</strong> Melon keeps track of the queue
@@ -46,116 +46,98 @@
           <li>
             <strong>Remote control.</strong> Play, pause, seek and add songs to a
             device from another one, like queueing up the TV from your phone. See
-            <a href="/Architecture/WebSockets.html">WebSockets</a>.
+            <a href="/Architecture/WebSockets.html">WebSockets</a> for dev details.
           </li>
           <li>
-            <strong>Smaller streams for mobile data.</strong> Melon can transcode
+            <strong>Transcoding.</strong> Melon can transcode
             to MP3 or Opus at the bitrate you pick. Opus sounds about as good as
-            MP3 at half the size, and comes in a format Apple devices play
-            gaplessly. MP3 transcodes are gapless too.
+            MP3 at half the size.
           </li>
           <li>
             <strong>EQ filters.</strong> Save equalizers on the server, share them
-            with everyone, and play any track through one. See
-            <a href="/api/Eq.html">EQ Filters</a>.
+            with other users on the server, and transcode any track through one. See
+            <a href="/api/Eq.html">EQ Filters</a> for more details.
           </li>
           <li>
-            <strong>Lyrics and chapters.</strong> Lyrics are read in their real
-            encoding, and long tracks like mixes and audiobooks can have chapters
-            you jump between.
+            <strong>Lyrics.</strong> LRC lyrics supported with line or word by word timing.
+          </li>
+          <li>
+            <strong>Advanced Chapters.</strong> Long concert recordings, DJ mixes, Radio shows, and podcasts can have Chapters.
+            Each chapter has a Title and Description, and can link to songs, albums, or artists in the your library.
+            This allows the clients to surface studio releases of live songs, or the base songs in a mashup, or the current song in a radio show.
           </li>
           <li>
             <strong>Visualizer data.</strong> Melon works out waveforms, frequency
             bands, beats and big moments (builds, drops, quiet parts) ahead of time,
-            so apps can animate to your music without draining the battery. See
-            <a href="/api/Visuals.html">Visuals</a>.
+            so apps can animate to your music without draining as much battery. See
+            <a href="/api/Visuals.html">Visuals</a> for morr details.
           </li>
         </ul>
 
         <h3 id="features-discovery">Stats and Discovery</h3>
         <ul>
           <li>
-            <strong>Play stats.</strong> Your top tracks, albums, artists and
-            genres for any week, month, year or all time, when you listen the
-            most, highlights, and reports on your playlists and collections. Stays
-            fast with hundreds of thousands of plays.
+            <strong>Play stats.</strong> Melon keeps track of user's lksteninf history.
+            With this, you can see your stats and flip through listening statistic roundups any time of the year.
           </li>
           <li>
-            <strong>Spotlight.</strong> Cards built from your own listening: an
-            era you were into, songs you've never played, what you were playing
+            <strong>Spotlight.</strong> Cards built from your listening history and server metadata.
+            From showing an era of music, songs you've never played, what you were playing
             on this day in past years, deep cuts, and favorites worth coming back
-            to.
+            to. Designed to make it fun to explore your library and build out your play queue.
           </li>
-          <li>
-            <strong>Oracle Mixes and Artist of the Day.</strong> The server picks a
-            mix for the day and for the month, plus an artist, and everyone on the
-            server gets the same pick. See <a href="/api/Oracle.html">Oracle Mixes</a>.
-          </li>
-          <li>
-            <strong>Top Rated.</strong> Tracks, albums and artists ranked by
-            everyone's ratings. See <a href="/api/TopRated.html">Top Rated</a>.
-          </li>
+          
         </ul>
 
-        <h3 id="features-library">Your Library</h3>
+        <h3 id="features-library">Library Features</h3>
         <ul>
           <li>
-            <strong>Smart collections.</strong> Collections are playlists that keep
-            themselves up to date from filters. Filter on almost anything,
+            <strong>Collections.</strong> Collections are auto filled playlists that keep
+            themselves up to date based on filters. Filter on almost anything,
             including when you last played something ("not played in 6 months")
-            and whether it's in another playlist or collection, plus fuzzy text
-            matching that forgives typos. See
-            <a href="/Guides/Playlists.html">Playlists</a> and
-            <a href="/Guides/Search.html">Search</a>.
+            and whether it's in another playlist or collection, names, artisfs, release years. 
+            If the server has metadats for it, you can filter by it. See 
+            <a href="/Guides/Playlists.html">Playlists</a> fof more info.
           </li>
           <li>
-            <strong>Edit your library from the apps.</strong> Admins can fix tags,
-            chapters, track links and artwork right from the clients, and edits
-            stick through rescans. See
-            <a href="/Architecture/LibraryEditing.html">Library Editing</a>.
+            <strong>Library Management.</strong> Admins can fix metadat,
+            chapters, track links, etc from any client. See
+            <a href="/Architecture/LibraryEditing.html">Library Editing</a> for those API details.
           </li>
           <li>
-            <strong>Artwork that fills itself in.</strong> Your own art always comes
-            first, and TheAudioDB, Deezer and fanart.tv fill in missing album
-            covers, artist pictures, logos and backgrounds. Each listener can pick
-            their own favorite cover, and animated GIF and WebP art plays in the
-            apps. See <a href="/Architecture/Artwork.html">Artwork</a>.
+            <strong>Artwork and Providers.</strong> Any files you dont have artwork for and artist artwork you're 
+            missing can be found and downloaded from TheAudioDB, Deezer and fanart.tv.
+            Songs, albums, and artists can have multiple artworks, and users on a server can
+            select to use alt artworks on the server outside of the default. See <a href="/Architecture/Artwork.html">Artwork</a>.
           </li>
           <li>
-            <strong>A smarter scanner.</strong> Melon groups albums properly,
-            splits multi-artist tags into real artists (you choose the separators),
+            <strong>Power Library Scanning.</strong> Melon groups files into albums and artists smartly,
+            splits multi-artist tags into real artists,
             and knows when two tracks are versions of the same song. See
-            <a href="/Architecture/MelonScanner.html">Melon Scanner</a>.
+            <a href="/Architecture/MelonScanner.html">Melon Scanner</a> for architecture details.
           </li>
         </ul>
 
-        <h3 id="features-server">Running Your Server</h3>
+        <h3 id="features-server">Ease of Use</h3>
         <ul>
           <li>
             <strong>Easy networking.</strong> Apps on your home network find Melon on
             their own, HTTPS is set up automatically, and Remote Access lets you
             listen when you're out without a port forwarding guide. See
-            <a href="/Guides/RemoteAccess.html">Remote Access</a>.
+            <a href="/Guides/RemoteAccess.html">Remote Access</a> for full details.
           </li>
           <li>
             <strong>Multiple users.</strong> Send friends and family an invite code
             or QR code and they get their own account with their own stats,
-            ratings, playlists, and user page. You can sign in a new device by
-            scanning a QR code too.
+            ratings, playlists, and user page. 
           </li>
           <li>
             <strong>Security logs.</strong> Melon logs who's connecting and what
             they're sending, and suggests blocking addresses that look sketchy.
           </li>
           <li>
-            <strong>Updates in a click.</strong> MelonGUI and MelonCLI show each
-            step as an update runs, switch between release branches, and roll
-            back if something goes wrong. See
-            <a href="/Architecture/MelonInstaller.html">MelonInstaller</a>.
-          </li>
-          <li>
             <strong>Plugins.</strong> Add your own endpoints, settings pages, and
-            artwork sources. See <a href="/Plugins/Introduction.html">Plugins</a>.
+            artwork providers. See <a href="/Plugins/Introduction.html">Plugins</a>.
           </li>
         </ul>
 
