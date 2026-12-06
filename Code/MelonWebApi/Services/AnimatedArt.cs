@@ -71,6 +71,14 @@ internal static class AnimatedArt
         return format != null && a.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Contains(format);
     }
 
+    /// <summary>Whether the client takes GIFs: "true"/"1"/"yes", or a format list that names gif.</summary>
+    public static bool PlaysGif(string? animated)
+    {
+        if (string.IsNullOrWhiteSpace(animated)) return false;
+        var a = animated.Trim().ToLowerInvariant();
+        return a is "true" or "1" or "yes" || a.Split(',', StringSplitOptions.TrimEntries).Contains("gif");
+    }
+
     /// <summary>How many frames a picture has (1 for still pictures and anything unreadable).</summary>
     public static int Frames(byte[] bytes)
     {
