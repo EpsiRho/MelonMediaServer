@@ -17,7 +17,7 @@ internal static class ArtTags
     public static EntityTagHeaderValue For(byte[] source, int size, string variant = "")
     {
         var hash = Convert.ToHexString(SHA1.HashData(source))[..20].ToLowerInvariant();
-        var bucket = size <= 0 || variant == "a" ? 0 : Buckets.FirstOrDefault(b => b >= size, ArtResizer.MaxSize);
+        var bucket = size <= 0 ? 0 : Buckets.FirstOrDefault(b => b >= size, ArtResizer.MaxSize);
         return new EntityTagHeaderValue($"\"{hash}-{bucket}{variant}\"");
     }
 
