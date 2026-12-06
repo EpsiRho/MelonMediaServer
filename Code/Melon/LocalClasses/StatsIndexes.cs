@@ -15,6 +15,9 @@ public static class StatsIndexes
             var keys = Builders<PlayStat>.IndexKeys;
             db.GetCollection<PlayStat>("Stats").Indexes.CreateOne(
                 new CreateIndexModel<PlayStat>(keys.Ascending(x => x.UserId).Ascending(x => x.LogDate), new CreateIndexOptions { Name = "user_logdate" }));
+            // Plays by type and time: lets the play-days grouping (streaks, active days) read only the index.
+            db.GetCollection<PlayStat>("Stats").Indexes.CreateOne(
+                new CreateIndexModel<PlayStat>(keys.Ascending(x => x.UserId).Ascending(x => x.Type).Ascending(x => x.LogDate), new CreateIndexOptions { Name = "user_type_logdate" }));
         }
         catch (Exception ex) { Log.Warning("Stats indexes couldn't be created: {Message}", ex.Message); }
     }

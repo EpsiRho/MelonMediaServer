@@ -197,17 +197,12 @@ public static partial class StatsReports
     /// <summary>Every local day the listener played something, all time, and their first play.</summary>
     public static (HashSet<DateTime> days, DateTime? first) PlayDays(string userId, Span span)
     {
-        var f = Builders<BsonDocument>.Filter;
-        var filter = f.Eq("UserId", userId) & f.Eq("Type", "Play");
+        // Grouped in Mongo into hour (or 15-minute) bins, each inside one local day, instead of reading every play.
+        var binMs = StatsQueries.DayBinMs(span.Zone);
+        var (bins, first) = StatsQueries.PlayBins(Db, userId, binMs);
         var days = new HashSet<DateTime>();
-        DateTime? first = null;
-        foreach (var d in Db.GetCollection<BsonDocument>("Stats").Find(filter).Project(Builders<BsonDocument>.Projection.Include("LogDate").Exclude("_id")).ToEnumerable())
-        {
-            if (!d.TryGetValue("LogDate", out var ld) || !ld.IsValidDateTime) continue;
-            var utc = ld.ToUniversalTime();
-            if (first == null || utc < first) first = utc;
-            days.Add(span.Local(utc).Date);
-        }
+        foreach (var b in bins)
+            days.Add(span.Local(DateTime.UnixEpoch.AddMilliseconds(b * binMs)).Date);
         return (days, first);
     }
 

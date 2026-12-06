@@ -65,16 +65,6 @@ namespace MelonWebApi.Controllers
             }));
         }
 
-        // The server's timezone as an IANA id (what Mongo wants). Windows ids get converted; falls back to the current UTC offset.
-        private static string ServerTimezone()
-        {
-            var tz = TimeZoneInfo.Local;
-            if (tz.HasIanaId) return tz.Id;
-            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(tz.Id, out var iana)) return iana;
-            var offset = tz.GetUtcOffset(DateTime.Now);
-            return (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(@"hh\:mm");
-        }
-
         private static IEnumerable<T> PageOf<T>(IEnumerable<T> items, int page, int count) =>
             items.Skip(Math.Max(page, 0) * count).Take(count);
 
@@ -196,18 +186,40 @@ namespace MelonWebApi.Controllers
             var yearStart = new DateTime(day.Year, 1, 1, 0, 0, 0, DateTimeKind.Local).ToUniversalTime();
             var db = Db();
 
-            // Plays from earlier years on this month/day, most played first.
-            // Play times are real moments, so they're read in the server's timezone.
-            var statFilter = SameDayExpr("LogDate", day, ServerTimezone());
-            statFilter.Add("UserId", curId);
-            statFilter.Add("LogDate", new BsonDocument("$lt", yearStart));
-            var plays = db.GetCollection<BsonDocument>("Stats").Find(statFilter).Project(new BsonDocument("TrackId", 1)).ToList();
+            // Plays from earlier years on this month/day, most played first. Play times are real moments, so each
+            // year's day runs from the server's local midnight to the next: one indexed LogDate range per year, from the
+            // first play's year, instead of reading every play's month and day.
+            var statsColl = db.GetCollection<BsonDocument>("Stats");
+            var firstPlay = statsColl.Find(new BsonDocument("UserId", curId)).Sort(new BsonDocument("LogDate", 1))
+                                     .Project(new BsonDocument { { "_id", 0 }, { "LogDate", 1 } }).Limit(1).FirstOrDefault();
+            var ranges = new BsonArray();
+            if (firstPlay != null && firstPlay.TryGetValue("LogDate", out var fl) && fl.IsValidDateTime)
+            {
+                for (int y = fl.ToUniversalTime().ToLocalTime().Year; y < day.Year; y++)
+                {
+                    if (day.Month == 2 && day.Day == 29 && !DateTime.IsLeapYear(y)) continue;
+                    var start = StatsQueries.LocalMidnightUtc(y, day.Month, day.Day, TimeZoneInfo.Local);
+                    var next = new DateTime(y, day.Month, day.Day).AddDays(1);
+                    var end = StatsQueries.LocalMidnightUtc(next.Year, next.Month, next.Day, TimeZoneInfo.Local);
+                    ranges.Add(new BsonDocument("LogDate", new BsonDocument { { "$gte", start }, { "$lt", end } }));
+                }
+            }
 
             Random rng = new Random();
-            var trackIds = plays.Where(x => x.GetValue("TrackId", "").IsString && x["TrackId"].AsString != "")
-                                .GroupBy(x => x["TrackId"].AsString)
-                                .OrderByDescending(g => g.Count()).ThenBy(_ => rng.Next())
-                                .Take(count).Select(g => g.Key).ToList();
+            var trackIds = new List<string>();
+            if (ranges.Count > 0)
+            {
+                var counts = statsColl.Aggregate()
+                    .Match(new BsonDocument
+                    {
+                        { "UserId", curId }, { "$or", ranges },
+                        { "TrackId", new BsonDocument { { "$type", "string" }, { "$ne", "" } } }
+                    })
+                    .Group(new BsonDocument { { "_id", "$TrackId" }, { "n", new BsonDocument("$sum", 1) } })
+                    .ToList();
+                trackIds = counts.OrderByDescending(g => g["n"].ToInt32()).ThenBy(_ => rng.Next())
+                                 .Take(count).Select(g => g["_id"].AsString).ToList();
+            }
             var tracks = db.GetCollection<BsonDocument>("Tracks").Find(new BsonDocument("_id", new BsonDocument("$in", Ids(trackIds))))
                            .Project(new BsonDocument { { "_id", 1 }, { "Name", 1 } }).ToList()
                            .ToDictionary(x => x["_id"].AsString);
@@ -224,6 +236,42 @@ namespace MelonWebApi.Controllers
             return new ObjectResult(new OnThisDayResult() { played = played, anniversaries = anniversaries }) { StatusCode = 200 };
         }
 
+        /// <summary>
+        /// Songs this user has drifted away from ("rediscovery"): played this past year but quiet lately, or all-time
+        /// favorites not heard in a year. Weighted by plays and how long it's been; the pick holds for the day.
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("rediscovery")]
+        public ObjectResult DiscoverRediscovery(int count = 50)
+        {
+            var curId = CurrentUserId();
+            var args = new WebApiEventArgs("api/discover/rediscovery", curId, new Dictionary<string, object>()
+            {
+                { "count", count }
+            });
+
+            var db = Db();
+            var ordered = count > 0 ? StatsQueries.Rediscovery(db, curId, count) : new List<string>();
+            var links = new List<DbLink>();
+            var tracksColl = db.GetCollection<BsonDocument>("Tracks");
+            // Songs no longer in the library are skipped, a few batches at a time until there are enough.
+            foreach (var chunk in ordered.Chunk(Math.Max(count, 50)))
+            {
+                var found = tracksColl.Find(new BsonDocument("_id", new BsonDocument("$in", Ids(chunk))))
+                                      .Project(new BsonDocument { { "_id", 1 }, { "Name", 1 } }).ToList()
+                                      .ToDictionary(x => x["_id"].AsString);
+                foreach (var id in chunk)
+                {
+                    if (found.TryGetValue(id, out var d)) links.Add(Link(d));
+                    if (links.Count >= count) break;
+                }
+                if (links.Count >= count) break;
+            }
+
+            args.SendEvent("Sent a List of DbLinks", 200, Program.mWebApi);
+            return new ObjectResult(links) { StatusCode = 200 };
+        }
+
         /// <summary>Unplayed or barely played tracks from the albums and artists this user plays most.</summary>
         [Authorize(Roles = "Admin,User")]
         [HttpGet("deep-cuts")]
@@ -238,16 +286,22 @@ namespace MelonWebApi.Controllers
             });
 
             var db = Db();
-            var stats = db.GetCollection<BsonDocument>("Stats").Find(new BsonDocument("UserId", curId))
-                          .Project(new BsonDocument { { "AlbumId", 1 }, { "ArtistIds", 1 } }).ToList();
-
-            var topAlbums = stats.Where(x => x.GetValue("AlbumId", "").IsString && x["AlbumId"].AsString != "")
-                                 .GroupBy(x => x["AlbumId"].AsString)
-                                 .OrderByDescending(g => g.Count()).Take(25).Select(g => g.Key).ToList();
-            var topArtists = stats.Where(x => x.GetValue("ArtistIds", BsonNull.Value).IsBsonArray)
-                                  .SelectMany(x => x["ArtistIds"].AsBsonArray.Where(a => a.IsString && a.AsString != "").Select(a => a.AsString))
-                                  .GroupBy(x => x)
-                                  .OrderByDescending(g => g.Count()).Take(15).Select(g => g.Key).ToList();
+            // Counted in Mongo rather than loading every play.
+            var statsColl = db.GetCollection<BsonDocument>("Stats");
+            List<string> Top(string field, bool unwind, int n)
+            {
+                var agg = statsColl.Aggregate(new AggregateOptions { AllowDiskUse = true })
+                                   .Match(new BsonDocument("UserId", curId))
+                                   .Project(new BsonDocument { { "_id", 0 }, { "k", "$" + field } });
+                if (unwind) agg = agg.Unwind("k");
+                return agg.Match(new BsonDocument("k", new BsonDocument { { "$type", "string" }, { "$ne", "" } }))
+                          .Group(new BsonDocument { { "_id", "$k" }, { "n", new BsonDocument("$sum", 1) } })
+                          .Sort(new BsonDocument { { "n", -1 }, { "_id", 1 } })
+                          .Limit(n).ToList()
+                          .Select(d => d["_id"].AsString).ToList();
+            }
+            var topAlbums = Top("AlbumId", false, 25);
+            var topArtists = Top("ArtistIds", true, 15);
 
             if (topAlbums.Count == 0 && topArtists.Count == 0)
             {
