@@ -26,11 +26,13 @@ public static class ArtImages
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>Width and height of a JPEG, PNG or WebP from its header, or null when it can't tell.</summary>
+    /// <summary>Width and height of a JPEG, PNG, GIF or WebP from its header, or null when it can't tell.</summary>
     public static (int Width, int Height)? Size(ReadOnlySpan<byte> b)
     {
         try
         {
+            if (b.Length >= 10 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38)
+                return (BinaryPrimitives.ReadUInt16LittleEndian(b[6..]), BinaryPrimitives.ReadUInt16LittleEndian(b[8..]));
             if (b.Length >= 24 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47)
                 return (BinaryPrimitives.ReadInt32BigEndian(b[16..]), BinaryPrimitives.ReadInt32BigEndian(b[20..]));
             if (b.Length >= 30 && b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 && b[8] == 0x57 && b[9] == 0x45)
