@@ -62,6 +62,15 @@ namespace Melon.LocalClasses
             }
             return devices.Distinct().ToList();
         }
+        /// <summary>Sends a message to every open socket of these users (Listening Party updates).</summary>
+        public static void SendToUsers(IEnumerable<string> userIds, string message)
+        {
+            var ids = new HashSet<string>(userIds.Where(u => u != null));
+            foreach (var wss in Snapshot())
+            {
+                if (wss.Socket.State == WebSocketState.Open && ids.Contains(wss.UserId)) WriteToSocket(wss.Socket, message);
+            }
+        }
         public static WSS GetDevice(string name, string userId)
         {
             foreach(var wss in Snapshot())

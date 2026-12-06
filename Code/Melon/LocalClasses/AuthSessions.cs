@@ -301,4 +301,102 @@ public static class AuthSessions
         // Keep finished links a little longer so the showing device can still read "signed in on X".
         foreach (var (id, l) in LinksById.Where(x => x.Value.ExpiresUtc + TimeSpan.FromMinutes(5) <= now).ToArray()) LinksById.Remove(id);
     }
+
+    // ---------------------------------------------------------------- TV link (the reverse: the TV shows the code)
+
+    private sealed class TvLink
+    {
+        public required string Id, Code, SecretHash, DeviceName; public required DateTime ExpiresUtc;
+        public string? Address, ApprovedUserId, ApprovedBy;
+        public bool Denied, Collected;
+    }
+    private static readonly Dictionary<string, TvLink> TvByCode = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, TvLink> TvById = new(StringComparer.Ordinal);
+    public static readonly TimeSpan TvLinkLifetime = TimeSpan.FromMinutes(10);
+    // No 0/O, 1/I/L, so the code is easy to read off a TV and type on a phone.
+    private const string TvAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+    public sealed record TvLinkStart(string Id, string Code, string Secret, DateTime ExpiresUtc);
+    public sealed record TvLinkInfo(string DeviceName, string? Address, DateTime ExpiresUtc);
+    public enum TvPoll { Pending, Approved, Gone }
+
+    /// <summary>Normalizes what a person typed or scanned: "abcd-efgh" and "ABCDEFGH" are the same code.</summary>
+    public static string NormalizeTvCode(string? code) =>
+        new string((code ?? "").ToUpperInvariant().Where(c => TvAlphabet.Contains(c)).ToArray());
+
+    /// <summary>
+    /// A TV (or any device without a keyboard) asks to be signed in. It shows <c>Code</c> as text and a QR; a signed-in
+    /// device approves it. Only the TV knows <c>Secret</c>, which it needs to collect the session, so seeing the code on
+    /// screen is not enough to take the session.
+    /// </summary>
+    public static TvLinkStart StartTvLink(string? deviceName, string? address)
+    {
+        lock (LinkLock)
+        {
+            PruneTvLinks();
+            if (TvById.Count >= 500 || TvById.Values.Count(t => t.Address == address && t.ApprovedUserId == null && !t.Denied) >= 5)
+                throw new InvalidOperationException("Too many sign-in codes are waiting. Wait a few minutes.");
+            string code;
+            do code = new string(Enumerable.Range(0, 8).Select(_ => TvAlphabet[RandomNumberGenerator.GetInt32(TvAlphabet.Length)]).ToArray());
+            while (TvByCode.ContainsKey(code));
+            var secret = NewSecret();
+            var link = new TvLink { Id = Guid.NewGuid().ToString("N"), Code = code, SecretHash = Hash(secret), DeviceName = CleanDeviceName(deviceName),
+                Address = address, ExpiresUtc = DateTime.UtcNow + TvLinkLifetime };
+            TvByCode[code] = link;
+            TvById[link.Id] = link;
+            return new(link.Id, code, secret, link.ExpiresUtc);
+        }
+    }
+
+    /// <summary>For the approving device: which device is asking, so the person can check before approving.</summary>
+    public static TvLinkInfo? TvLinkLookup(string? code)
+    {
+        lock (LinkLock)
+        {
+            PruneTvLinks();
+            if (!TvByCode.TryGetValue(NormalizeTvCode(code), out var t) || t.ApprovedUserId != null || t.Denied) return null;
+            return new(t.DeviceName, t.Address, t.ExpiresUtc);
+        }
+    }
+
+    /// <summary>Approves (or turns down) a waiting TV. Returns the TV's name, or null if the code is wrong, used or expired.</summary>
+    public static string? DecideTvLink(string? code, string userId, string? username, bool approve)
+    {
+        lock (LinkLock)
+        {
+            PruneTvLinks();
+            if (!TvByCode.Remove(NormalizeTvCode(code), out var t) || t.ApprovedUserId != null || t.Denied) return null;
+            if (approve) { t.ApprovedUserId = userId; t.ApprovedBy = username; }
+            else t.Denied = true;
+            return t.DeviceName;
+        }
+    }
+
+    /// <summary>The TV checks in. Once approved it gets its session, exactly once.</summary>
+    public static (TvPoll State, Issued? Result) PollTvLink(string? id, string? secret, string? address)
+    {
+        string userId, deviceName;
+        lock (LinkLock)
+        {
+            PruneTvLinks();
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(secret) || !TvById.TryGetValue(id, out var t)
+                || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(t.SecretHash), Encoding.ASCII.GetBytes(Hash(secret))))
+                return (TvPoll.Gone, null);
+            if (t.Denied || t.Collected) return (TvPoll.Gone, null);
+            if (t.ApprovedUserId == null) return t.ExpiresUtc <= DateTime.UtcNow ? (TvPoll.Gone, null) : (TvPoll.Pending, null);
+            t.Collected = true;
+            TvById.Remove(id);
+            userId = t.ApprovedUserId; deviceName = t.DeviceName;
+        }
+        var user = Users.Find(u => u._id == userId).FirstOrDefault();
+        return user == null ? (TvPoll.Gone, null) : (TvPoll.Approved, Start(user, deviceName, address));
+    }
+
+    private static void PruneTvLinks()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var (c, t) in TvByCode.Where(x => x.Value.ExpiresUtc <= now).ToArray()) TvByCode.Remove(c);
+        // An approved TV has a little extra time to collect its session.
+        foreach (var (id, t) in TvById.Where(x => x.Value.ExpiresUtc + TimeSpan.FromMinutes(2) <= now).ToArray()) TvById.Remove(id);
+    }
 }
