@@ -16,8 +16,8 @@
       <div class="content">
         <h1 id="melon-media-server">Melon Media Server</h1>
         <p>
-          Melon is a media server that scans your music files and lets you
-          stream them. The goal is lots of customization and features, to make
+          Melon is a free, open source (Apache 2.0), self-hosted media server
+          that scans your music files and lets you stream them. The goal is lots of customization and features, to make
           it the best way to view, manage, and listen to your own music library.
         </p>
         <p class="cta">
@@ -26,17 +26,15 @@
         </p>
 
         <h2 id="features">Features</h2>
+
+        <h3 id="features-listening">Playback and Control</h3>
         <ul>
           <li>
-            <strong>Shuffle modes.</strong> Shuffle randomly, favor the tracks you
+            <strong>Shuffle modes.</strong> change how shuffle weighs items. Shuffle randomly, favor the tracks you
             love, favor ones you haven't heard much, or keep albums or artists
-            together. Track Links keep songs that flow into each other back to
+            together while shuffling. Track Links allow you to keep songs that flow into each other back to
             back, even when shuffled (like Nirvana into Mania on Madeon's Good
-            Faith). See <a href="/Guides/Shuffling.html">Shuffling</a>.
-          </li>
-          <li>
-            <strong>Play stats.</strong> Your top tracks, genres, and the times you
-            listen the most.
+            Faith). See <a href="/Guides/Shuffling.html">Shuffling</a> docs for more details.
           </li>
           <li>
             <strong>Queues on every device.</strong> Melon keeps track of the queue
@@ -46,13 +44,117 @@
             unless you favorite them.
           </li>
           <li>
+            <strong>Remote control.</strong> Play, pause, seek and add songs to a
+            device from another one, like queueing up the TV from your phone. See
+            <a href="/Architecture/WebSockets.html">WebSockets</a> for dev details.
+          </li>
+          <li>
+            <strong>Transcoding.</strong> Melon can transcode
+            to MP3 or Opus at the bitrate you pick. Opus sounds about as good as
+            MP3 at half the size.
+          </li>
+          <li>
+            <strong>EQ filters.</strong> Save equalizers on the server, share them
+            with other users on the server, and transcode any track through one. See
+            <a href="/api/Eq.html">EQ Filters</a> for more details.
+          </li>
+          <li>
+            <strong>Lyrics.</strong> LRC lyrics supported with line or word by word timing.
+          </li>
+          <li>
+            <strong>Advanced Chapters.</strong> Long concert recordings, DJ mixes, Radio shows, and podcasts can have Chapters.
+            Each chapter has a Title and Description, and can link to songs, albums, or artists in the your library.
+            This allows the clients to surface studio releases of live songs, or the base songs in a mashup, or the current song in a radio show.
+          </li>
+          <li>
+            <strong>Visualizer data.</strong> Melon works out waveforms, frequency
+            bands, beats and big moments (builds, drops, quiet parts) ahead of time,
+            so apps can animate to your music without draining as much battery. See
+            <a href="/api/Visuals.html">Visuals</a> for morr details.
+          </li>
+        </ul>
+
+        <h3 id="features-discovery">Stats and Discovery</h3>
+        <ul>
+          <li>
+            <strong>Play stats.</strong> Melon keeps track of user's lksteninf history.
+            With this, you can see your stats and flip through listening statistic roundups any time of the year.
+          </li>
+          <li>
+            <strong>Spotlight.</strong> Cards built from your listening history and server metadata.
+            From showing an era of music, songs you've never played, what you were playing
+            on this day in past years, deep cuts, and favorites worth coming back
+            to. Designed to make it fun to explore your library and build out your play queue.
+          </li>
+          
+        </ul>
+
+        <h3 id="features-library">Library Features</h3>
+        <ul>
+          <li>
+            <strong>Collections.</strong> Collections are auto filled playlists that keep
+            themselves up to date based on filters. Filter on almost anything,
+            including when you last played something ("not played in 6 months")
+            and whether it's in another playlist or collection, names, artisfs, release years. 
+            If the server has metadats for it, you can filter by it. See 
+            <a href="/Guides/Playlists.html">Playlists</a> fof more info.
+          </li>
+          <li>
+            <strong>Library Management.</strong> Admins can fix metadat,
+            chapters, track links, etc from any client. See
+            <a href="/Architecture/LibraryEditing.html">Library Editing</a> for those API details.
+          </li>
+          <li>
+            <strong>Artwork and Providers.</strong> Any files you dont have artwork for and artist artwork you're 
+            missing can be found and downloaded from TheAudioDB, Deezer and fanart.tv.
+            Songs, albums, and artists can have multiple artworks, and users on a server can
+            select to use alt artworks on the server outside of the default. See <a href="/Architecture/Artwork.html">Artwork</a>.
+          </li>
+          <li>
+            <strong>Power Library Scanning.</strong> Melon groups files into albums and artists smartly,
+            splits multi-artist tags into real artists,
+            and knows when two tracks are versions of the same song. See
+            <a href="/Architecture/MelonScanner.html">Melon Scanner</a> for architecture details.
+          </li>
+        </ul>
+
+        <h3 id="features-server">Ease of Use</h3>
+        <ul>
+          <li>
+            <strong>Easy networking.</strong> Apps on your home network find Melon on
+            their own, HTTPS is set up automatically, and Remote Access lets you
+            listen when you're out without a port forwarding guide. See
+            <a href="/Guides/RemoteAccess.html">Remote Access</a> for full details.
+          </li>
+          <li>
             <strong>Multiple users.</strong> Send friends and family an invite code
-            and they get their own account with their own stats, ratings,
-            playlists, and user page.
+            or QR code and they get their own account with their own stats,
+            ratings, playlists, and user page. 
+          </li>
+          <li>
+            <strong>Security logs.</strong> Melon logs who's connecting and what
+            they're sending, and suggests blocking addresses that look sketchy.
           </li>
           <li>
             <strong>Plugins.</strong> Add your own endpoints, settings pages, and
-            artwork sources. See <a href="/Plugins/Introduction.html">Plugins</a>.
+            artwork providers. See <a href="/Plugins/Introduction.html">Plugins</a>.
+          </li>
+        </ul>
+
+        <h3 id="features-coming">Coming Soon</h3>
+        <ul>
+          <li>
+            <strong>Volume leveling.</strong> Melon measures how loud every song and
+            album is (EBU R128), so apps can even out the volume between tracks
+            without breaking up albums.
+          </li>
+          <li>
+            <strong>Listening Parties.</strong> Listen together in sync, with guests
+            joining from a QR code or link, no account needed.
+          </li>
+          <li>
+            <strong>Sign in on your TV.</strong> Scan a QR code on the TV with your
+            phone and you're in, no typing passwords with a remote.
           </li>
         </ul>
 
@@ -64,14 +166,23 @@
         </ul>
         <p>And for listening:</p>
         <ul>
-          <li><a href="https://github.com/EpsiRho/Galia">Galia</a>, the Windows app, written with the WASDK.</li>
-          <li>Watermelon, the iOS app, written in Swift. It'll come out through TestFlight.</li>
+          <li>
+            <a href="https://github.com/EpsiRho/Galia">Galia</a>, the Windows 10 and 11
+            app, written with the WASDK.
+          </li>
+          <li>
+            Watermelon, the iPhone
+            app, written in Swift. It's coming to TestFlight soon.
+          </li>
         </ul>
         <p>
-          When I have completed the Galia and Watermelon apps, I will work on more
-          first-party apps as I can, hoping to get apps on MacOS, AppleTV, and
-          Android. I personally do not want to work on a Web App, I just dislike
-          working in JS, so there will likely not be one first-party.
+          An Apple TV version of Watermelon is in progress now, with browsing, Now
+          Playing visuals, and casting from your phone. After Galia and Watermelon
+          are done, I'll work on more first-party apps as I can, hoping to get apps
+          on macOS and Android. I personally do not want to work on a Web App, I
+          just dislike working in JS, so there will likely not be one first-party.
+          Since every feature is a plain API, anyone can build their own client; see
+          <a href="#building-apps">Building Your Own App</a>.
         </p>
 
         <h2 id="building-apps">Building Your Own App</h2>
