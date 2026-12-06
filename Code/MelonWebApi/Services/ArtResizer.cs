@@ -12,7 +12,7 @@ namespace MelonWebApi.Services;
 internal static class ArtResizer
 {
     public const int MinSize = 16, MaxSize = 2048;
-    internal static readonly int[] Buckets = [64, 128, 256, 512, 1024, MaxSize];
+    private static readonly int[] Buckets = [64, 128, 256, 512, 1024, MaxSize];
     private static readonly ConcurrentDictionary<string, Lazy<Task<(byte[] Bytes, string Mime)>>> _inflight = new();
     private static readonly string Dir = Path.Combine(Path.GetTempPath(), "MelonArtCache");
     private const long MaxBytes = 512L * 1024 * 1024;
@@ -134,7 +134,7 @@ internal static class ArtResizer
     {
         try
         {
-            var files = new DirectoryInfo(Dir).EnumerateFiles().Where(f => f.Extension is ".jpg" or ".png" or ".gif").OrderBy(f => f.LastAccessTimeUtc).ToList();
+            var files = new DirectoryInfo(Dir).EnumerateFiles().Where(f => f.Extension is ".jpg" or ".png").OrderBy(f => f.LastAccessTimeUtc).ToList();
             long total = files.Sum(f => f.Length);
             foreach (var f in files)
             {
