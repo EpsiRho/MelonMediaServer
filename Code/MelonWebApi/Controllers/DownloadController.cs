@@ -288,8 +288,7 @@ namespace MelonWebApi.Controllers
         /// <paramref name="animated"/>; otherwise its still first frame goes out as JPEG or PNG, so older clients never
         /// see a GIF. The <c>X-Art-Animated: true</c> header marks an animation in either case.
         /// <paramref name="animated"/> is "true" for any animation, or the formats the client can play ("gif",
-        /// "gif,webp"): an animation in another format comes as its still frame. With <paramref name="size"/>, a client
-        /// that plays GIFs gets a copy scaled to fit, re-encoded as a GIF (cached), instead of the whole animation.
+        /// "gif,webp"): an animation in another format comes as its still frame.
         /// </para>
         /// </summary>
         private async Task<IActionResult> Art(byte[] bytes, string mime, int size, string animated = "")
@@ -302,17 +301,7 @@ namespace MelonWebApi.Controllers
             Response.Headers.ETag = etag.ToString();
             if (isAnimation) Response.Headers["X-Art-Animated"] = "true";
             if (Services.ArtTags.Matches(Request, etag)) return StatusCode(StatusCodes.Status304NotModified);
-            if (whole)
-            {
-                // A list-sized copy (re-encoded as a GIF) instead of the whole animation, for clients that play GIFs.
-                if (size > 0 && Services.AnimatedArt.PlaysGif(animated))
-                {
-                    var bucket = Services.ArtResizer.Buckets.FirstOrDefault(b => b >= size, Services.ArtResizer.MaxSize);
-                    var small = await Services.GifEncoder.Fit(bytes, bucket);
-                    if (small != null) return File(small, "image/gif");
-                }
-                return File(bytes, Services.AnimatedArt.MimeOf(bytes) ?? mime);
-            }
+            if (whole) return File(bytes, Services.AnimatedArt.MimeOf(bytes) ?? mime);
             var (data, type) = await Services.ArtResizer.Fit(bytes, mime, size, still: isAnimation);
             return File(data, type);
         }
