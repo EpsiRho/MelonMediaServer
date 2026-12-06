@@ -71,13 +71,15 @@ namespace MelonWebApi.Controllers
         /// The track file as stored. With <paramref name="eq"/> (an EQ filter id the user owns or that is public), the
         /// server decodes the track, applies the filter and sends it as a WAV that starts at once and supports Range.
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track")]
         public async Task<IActionResult> DownloadTrack(string id, string eq = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            // Party guests (Pass) stream only the song their Listening Party is on, and the next one.
+            if (User.IsInRole("Pass") && !PartyManager.PassMayStream(curId, id)) return StatusCode(403, "Guests can only play the party's current song.");
             var args = new WebApiEventArgs("api/download/track", curId, new Dictionary<string, object>()
             {
                 { "id", id },
@@ -138,13 +140,15 @@ namespace MelonWebApi.Controllers
         /// <paramref name="container"/> "ogg" (default) or "caf": Apple devices can't open Ogg, but play Opus in CAF
         /// natively and gaplessly (the encoder's start-up delay is recorded for the player to trim).
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track-transcode")]
         public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3", string container = "ogg")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            // Party guests (Pass) stream only the song their Listening Party is on, and the next one.
+            if (User.IsInRole("Pass") && !PartyManager.PassMayStream(curId, id)) return StatusCode(403, "Guests can only play the party's current song.");
             var args = new WebApiEventArgs("api/download/track-transcode", curId, new Dictionary<string, object>()
             {
                 { "id", id },
