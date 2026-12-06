@@ -62,16 +62,6 @@ namespace Melon.Models
         public string Key { get; set; } = "";
     }
 
-    /// <summary>One of the calling user's picks, as <c>api/art/user-picks</c> lists them.</summary>
-    public class ArtPick
-    {
-        /// <summary>"track-art", "album-art", "artist-pfp", "artist-banner", "artist-logo" or "artist-landscape".</summary>
-        public string Kind { get; set; } = "";
-        public string Id { get; set; } = "";
-        /// <summary>The picture's key: pass it as <c>key</c> to the download route to get this picture without a token.</summary>
-        public string Key { get; set; } = "";
-    }
-
     /// <summary>A user's choice of picture for one item, kept in the ArtChoices collection.</summary>
     public class ArtChoice
     {
