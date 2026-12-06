@@ -128,6 +128,7 @@ namespace MelonWebApi.Controllers
                 }
             }
             PCollection.ReplaceOne(pFilter, playlist);
+            CollectionUpdater.InBackground(() => CollectionUpdater.PlaylistChanged(playlist._id));
 
             args.SendEvent("Tracks added", 200, Program.mWebApi);
             return new ObjectResult("Tracks added") { StatusCode = 200 };
@@ -172,6 +173,7 @@ namespace MelonWebApi.Controllers
             playlist.Tracks.RemoveAt(position);
             playlist.TrackCount--;
             PCollection.ReplaceOne(pFilter, playlist);
+            CollectionUpdater.InBackground(() => CollectionUpdater.PlaylistChanged(playlist._id));
 
             args.SendEvent("Tracks removed", 200, Program.mWebApi);
             return new ObjectResult("Tracks removed") { StatusCode = 200 };
@@ -218,6 +220,7 @@ namespace MelonWebApi.Controllers
             }
 
             PCollection.DeleteOne(pFilter);
+            CollectionUpdater.InBackground(() => CollectionUpdater.PlaylistChanged(id));
 
             args.SendEvent("Playlist deleted", 200, Program.mWebApi);
             return new ObjectResult("Playlist deleted") { StatusCode = 200 };
@@ -316,6 +319,7 @@ namespace MelonWebApi.Controllers
                 else if (tags != null && tags.Count > 0) plst.Tags = MixTags.Normalize(tags);
 
                 PCollection.ReplaceOne(pFilter, plst);
+                CollectionUpdater.InBackground(() => CollectionUpdater.PlaylistChanged(plst._id));
             }
             catch (Exception e)
             {
@@ -415,7 +419,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("search")]
-        public ObjectResult SearchPlaylists(int page, int count, string name="", string tag = "", bool includeTotal = false)
+        public ObjectResult SearchPlaylists(int page, int count, string name="", string tag = "", bool includeTotal = false, [FromQuery] List<string> andFilters = null, [FromQuery] List<string> orFilters = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -443,6 +447,14 @@ namespace MelonWebApi.Controllers
             combinedFilter = combinedFilter & Builders<Playlist>.Filter.Regex(x=>x.Name, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(name ?? ""), "i"));
             if (!string.IsNullOrWhiteSpace(tag))
                 combinedFilter = combinedFilter & Builders<Playlist>.Filter.Regex("Tags", new BsonRegularExpression("^" + System.Text.RegularExpressions.Regex.Escape(tag.Trim()) + "$", "i"));
+            // Last played, holds a song / album / artist, name, tags (see ListFilters.MixSearch).
+            var extra = ListFilters.MixSearch<Playlist>("playlist", andFilters, orFilters, curId);
+            if (extra == null)
+            {
+                args.SendEvent("Invalid filters", 400, Program.mWebApi);
+                return new ObjectResult("Invalid filters") { StatusCode = 400 };
+            }
+            combinedFilter = combinedFilter & extra;
             var plstProjection = Builders<Playlist>.Projection.Exclude(x => x.Tracks);
 
             if (includeTotal) Response.Headers["X-Total-Count"] = PCollection.CountDocuments(combinedFilter).ToString(System.Globalization.CultureInfo.InvariantCulture);

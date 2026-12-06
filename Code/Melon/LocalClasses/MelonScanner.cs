@@ -1122,38 +1122,14 @@ namespace Melon.LocalClasses
             }
         }
 
+        /// <summary>
+        /// Refreshes every collection's songs. Collections that filter on other collections go after them
+        /// (see <see cref="CollectionUpdater"/>).
+        /// </summary>
         public static void UpdateCollections()
         {
-            var NewMelonDB = StateManager.DbClient.GetDatabase("Melon");
-            var ColCollection = NewMelonDB.GetCollection<Collection>("Collections");
-            int page = 0;
-            int count = 100;
-            FoundFiles = ColCollection.Count(Builders<Collection>.Filter.Empty);
             ScannedFiles = 1;
-            while (true)
-            {
-                var collections = ColCollection.Find(Builders<Collection>.Filter.Empty).Skip(page * count).Limit(count).ToList();
-                // Sort the album's and artist's tracks and releases
-                foreach (var collection in collections)
-                {
-                    if (collection.StaticMembership) continue;
-                    var tracks = MelonAPI.FindTracks(collection.AndFilters, collection.OrFilters, collection.Owner, -1, -1);
-                    if (tracks == null)
-                    {
-                        continue;
-                    }
-                    collection.Tracks = tracks.Select(x=>new DbLink(x)).ToList();
-                    collection.TrackCount = collection.Tracks.Count();
-                    ColCollection.ReplaceOne(Builders<Collection>.Filter.Eq(x => x._id, collection._id), collection);
-                    ScannedFiles++;
-                }
-
-                page++;
-                if (collections.Count() != 100)
-                {
-                    break;
-                }
-            }
+            CollectionUpdater.UpdateAll(found => FoundFiles = Math.Max(1, found), () => ScannedFiles++);
         }
 
         // Utility Functions
