@@ -23,6 +23,19 @@ namespace Melon.Models
         public bool Guest { get; set; }
         public PartyPerms Perms { get; set; } = new PartyPerms();
         public DateTime JoinedUtc { get; set; }
+        /// <summary>
+        /// The devices this person is in the party on, by sign-in session: the same account can be in on a phone and a
+        /// PC at once. Leaving takes out one device; the person leaves with their last one.
+        /// </summary>
+        public List<PartyDevice> Devices { get; set; } = new List<PartyDevice>();
+    }
+
+    public class PartyDevice
+    {
+        /// <summary>The sign-in session (empty for a legacy token without one).</summary>
+        public string SessionId { get; set; }
+        public string Name { get; set; }
+        public DateTime JoinedUtc { get; set; }
     }
 
     public class PartyTrack

@@ -47,17 +47,24 @@ public static class PartyManager
     // ---------------------------------------------------------------- reading
 
     /// <summary>The party as clients see it: everything but the invite hash, plus the server's clock and what the caller may do.</summary>
-    public static object View(Party p, string? userId)
+    /// <param name="sessionId">Given, the view also says whether this device is in (<c>here</c>), or only another of the caller's.</param>
+    public static object View(Party p, string? userId, string? sessionId = null)
     {
         var me = p.Members.FirstOrDefault(m => m.UserId == userId);
+        bool? here = sessionId == null || me == null ? null : me.Devices is not { Count: > 0 } || me.Devices.Any(d => d.SessionId == sessionId);
         return new
         {
             id = p._id, name = p.Name, hostId = p.HostId, hostName = p.HostName,
-            members = p.Members.Select(m => new { m.UserId, m.Username, m.Guest, perms = m.UserId == p.HostId ? All_ : m.Perms, m.JoinedUtc }),
+            members = p.Members.Select(m => new
+            {
+                m.UserId, m.Username, m.Guest, perms = m.UserId == p.HostId ? All_ : m.Perms, m.JoinedUtc,
+                devices = (m.Devices ?? []).Select(d => new { name = d.Name, joinedUtc = d.JoinedUtc }),
+            }),
             defaultPerms = p.DefaultPerms, tracks = p.Tracks, index = p.Index, playing = p.Playing,
             positionMs = p.PositionMs, anchorUtc = p.AnchorUtc, serverNowUtc = DateTime.UtcNow, version = p.Version,
             createdUtc = p.CreatedUtc, isHost = p.HostId == userId,
             myPerms = me == null ? null : (me.UserId == p.HostId ? All_ : me.Perms),
+            here,
         };
     }
     private static readonly PartyPerms All_ = new() { PlayPause = true, Skip = true, Add = true, Edit = true };
@@ -93,10 +100,23 @@ public static class PartyManager
         return false;
     }
 
+    /// <summary>Brings this device into a party the caller is already in on another device. No host needed: same person.</summary>
+    public static Party JoinHere(string? id, string userId, string? sessionId)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            AddDevice(Member(p, userId), sessionId);
+            Save(p);
+            return p;
+        }
+    }
+
     // ---------------------------------------------------------------- the host
 
-    public static Party Create(string userId, string username, string? name)
+    public static Party Create(string userId, string username, string? name, string? sessionId)
     {
+        var device = Device(sessionId);
         lock (Lock)
         {
             if (All.Values.Count(p => p.HostId == userId) >= MaxPartiesPerHost) throw new PartyException(429, "You already host 3 parties. End one first.");
@@ -104,7 +124,7 @@ public static class PartyManager
             {
                 _id = ObjectId.GenerateNewId().ToString(), Name = Clean(name, $"{username}'s party"), HostId = userId, HostName = username,
                 CreatedUtc = DateTime.UtcNow, AnchorUtc = DateTime.UtcNow,
-                Members = [new PartyMember { UserId = userId, Username = username, Perms = All_.Copy(), JoinedUtc = DateTime.UtcNow }],
+                Members = [new PartyMember { UserId = userId, Username = username, Perms = All_.Copy(), JoinedUtc = DateTime.UtcNow, Devices = [device] }],
             };
             All[p._id] = p;
             Save(p);
@@ -149,17 +169,30 @@ public static class PartyManager
         }
     }
 
-    /// <summary>Takes someone out of the party (the host), or the caller leaves. A host leaving ends the party.</summary>
-    public static void Remove(string id, string userId, string memberId)
+    /// <summary>
+    /// The host takes someone out of the party (on all their devices), or the caller leaves on this device (sessionId).
+    /// Someone still in on another device stays in; the host leaving on their last device ends the party.
+    /// </summary>
+    public static void Remove(string id, string userId, string memberId, string? sessionId = null)
     {
         PartyMember? gone;
         lock (Lock)
         {
             var p = Get(id, userId);
             if (memberId != userId && p.HostId != userId) throw new PartyException(403, "Only the host can remove people.");
-            if (memberId == p.HostId) { End(id, p.HostId); return; }
             gone = p.Members.FirstOrDefault(x => x.UserId == memberId);
             if (gone == null) return;
+            if (memberId == userId && gone.Devices is { Count: > 1 })
+            {
+                gone.Devices.RemoveAll(d => d.SessionId == (sessionId ?? ""));
+                if (gone.Devices.Count > 0)
+                {
+                    Save(p);
+                    StreamManager.SendToSessions([sessionId ?? ""], userId, "PARTY ENDED:" + id);
+                    return;
+                }
+            }
+            if (memberId == p.HostId) { End(id, p.HostId); return; }
             p.Members.Remove(gone);
             Save(p);
         }
@@ -327,7 +360,7 @@ public static class PartyManager
 
     private sealed class JoinRequest
     {
-        public required string Id, PartyId, Name, SecretHash; public string? UserId, Address;
+        public required string Id, PartyId, Name, SecretHash; public string? UserId, Address, SessionId;
         public required DateTime CreatedUtc;
         public bool Approved, Denied;
         public AuthSessions.Issued? Tokens;
@@ -353,7 +386,7 @@ public static class PartyManager
     /// Asks to join with an invite code. Signed-in users of this server (userId) ask as themselves; guests give a name
     /// and get a Pass account once the host lets them in. The host sees "PARTY REQUEST:{json}" on their socket.
     /// </summary>
-    public static JoinStart Join(string? code, string? name, string? userId, string? username, string? address)
+    public static JoinStart Join(string? code, string? name, string? userId, string? username, string? address, string? sessionId = null)
     {
         JoinRequest r;
         Party p;
@@ -361,7 +394,13 @@ public static class PartyManager
         {
             PruneRequests();
             p = ByCode(code) ?? throw new PartyException(404, "That invite is wrong or expired. Ask the host for a new one.");
-            if (userId != null && p.Members.Any(m => m.UserId == userId)) return new JoinStart("", "", p._id, true);
+            // Already in on another device: this one comes straight in, it's the same person.
+            if (userId != null && p.Members.FirstOrDefault(m => m.UserId == userId) is { } already)
+            {
+                AddDevice(already, sessionId);
+                Save(p);
+                return new JoinStart("", "", p._id, true);
+            }
             if (p.Members.Count >= MaxMembers) throw new PartyException(409, "This party is full.");
             if (Requests.Values.Count(x => x.Address == address && !x.Approved && !x.Denied) >= 5 || Requests.Count >= 1000)
                 throw new PartyException(429, "Too many people are waiting to join. Try again in a few minutes.");
@@ -370,6 +409,7 @@ public static class PartyManager
             {
                 Id = Guid.NewGuid().ToString("N"), PartyId = p._id, SecretHash = AuthSessions.Hash(secret), UserId = userId,
                 Name = userId != null && username != null ? username : Clean(name, "Guest"), Address = address, CreatedUtc = DateTime.UtcNow,
+                SessionId = userId != null ? sessionId : null,
             };
             Requests[r.Id] = r;
             StreamManager.SendToUsers([p.HostId], "PARTY REQUEST:" + JsonSerializer.Serialize(RequestView(r), Json));
@@ -402,6 +442,7 @@ public static class PartyManager
             if (p.Members.Count >= MaxMembers) throw new PartyException(409, "This party is full.");
         }
         string memberId, memberName;
+        string? memberSession = r.SessionId;
         bool guest = r.UserId == null;
         if (guest)
         {
@@ -414,7 +455,7 @@ public static class PartyManager
             };
             Users.InsertOne(user);
             r.Tokens = AuthSessions.Start(user, $"Party guest: {r.Name}", r.Address);
-            memberId = user._id; memberName = r.Name;
+            memberId = user._id; memberName = r.Name; memberSession = r.Tokens.Session._id;
         }
         else
         {
@@ -423,8 +464,13 @@ public static class PartyManager
         lock (Lock)
         {
             if (!All.TryGetValue(id, out var p)) { if (guest) DeleteGuest(memberId); throw NotFound(); }
-            if (!p.Members.Any(m => m.UserId == memberId))
-                p.Members.Add(new PartyMember { UserId = memberId, Username = memberName, Guest = guest, Perms = p.DefaultPerms.Copy(), JoinedUtc = DateTime.UtcNow });
+            var m = p.Members.FirstOrDefault(x => x.UserId == memberId);
+            if (m == null)
+            {
+                m = new PartyMember { UserId = memberId, Username = memberName, Guest = guest, Perms = p.DefaultPerms.Copy(), JoinedUtc = DateTime.UtcNow };
+                p.Members.Add(m);
+            }
+            AddDevice(m, memberSession);
             r.Approved = true;
             Save(p);
         }
@@ -457,6 +503,20 @@ public static class PartyManager
     // ---------------------------------------------------------------- helpers
 
     private static PartyMember Member(Party p, string userId) => p.Members.First(m => m.UserId == userId);
+
+    /// <summary>A device by its sign-in session, named as the session is (the name it signed in with).</summary>
+    private static PartyDevice Device(string? sessionId)
+    {
+        string? name = null;
+        if (!string.IsNullOrEmpty(sessionId)) { try { name = AuthSessions.Get(sessionId)?.DeviceName; } catch (Exception) { } }
+        return new PartyDevice { SessionId = sessionId ?? "", Name = string.IsNullOrWhiteSpace(name) ? "A device" : name, JoinedUtc = DateTime.UtcNow };
+    }
+
+    private static void AddDevice(PartyMember m, string? sessionId)
+    {
+        m.Devices ??= [];
+        if (!m.Devices.Any(d => d.SessionId == (sessionId ?? ""))) m.Devices.Add(Device(sessionId));
+    }
     private static bool Can(Party p, PartyMember m, Func<PartyPerms, bool> what) => m.UserId == p.HostId || what(m.Perms);
     private static string Clean(string? s, string fallback)
     {

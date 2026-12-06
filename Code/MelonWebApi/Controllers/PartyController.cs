@@ -31,6 +31,7 @@ namespace MelonWebApi.Controllers
         private string UserId => User.FindFirstValue(ClaimTypes.UserData);
         private string Username => User.Identity?.Name ?? "";
         private string Address => HttpContext.Connection.RemoteIpAddress?.ToString();
+        private string SessionId => User.FindFirstValue(AuthSessions.SessionClaim);
 
         private IActionResult Run(Func<IActionResult> f)
         {
@@ -43,12 +44,21 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin,User")]
         [HttpPost("create")]
         public IActionResult Create([FromBody] PartyCreateRequest body) =>
-            Run(() => { var p = PartyManager.Create(UserId, Username, body?.Name); return Ok(PartyManager.View(p, UserId)); });
+            Run(() => { var p = PartyManager.Create(UserId, Username, body?.Name, SessionId); return Ok(PartyManager.View(p, UserId)); });
 
-        /// <summary>The parties the caller is in.</summary>
+        /// <summary>
+        /// The parties the caller is in. <c>here</c> says whether this device is in, or only another of theirs (then
+        /// <c>join-here</c> brings this one in too).
+        /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("mine")]
-        public IActionResult Mine() => Ok(PartyManager.Mine(UserId).Select(p => PartyManager.View(p, UserId)));
+        public IActionResult Mine() => Ok(PartyManager.Mine(UserId).Select(p => PartyManager.View(p, UserId, SessionId ?? "")));
+
+        /// <summary>This device joins a party the caller is already in on another device.</summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpPost("join-here")]
+        public IActionResult JoinHere([FromBody] PartyIdRequest body) =>
+            Run(() => Ok(PartyManager.View(PartyManager.JoinHere(body?.Id, UserId, SessionId), UserId, SessionId ?? "")));
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("get")]
@@ -83,10 +93,21 @@ namespace MelonWebApi.Controllers
         [HttpPost("kick")]
         public IActionResult Kick([FromBody] PartyMemberRequest body) => Run(() => { PartyManager.Remove(body?.Id, UserId, body?.UserId); return Ok(); });
 
-        /// <summary>The caller leaves (a guest's Pass account goes with them; the host leaving ends the party).</summary>
+        /// <summary>
+        /// This device leaves. In on another device too: you stay in there. Otherwise you leave the party (a guest's Pass
+        /// account goes with them; the host leaving ends it).
+        /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpPost("leave")]
-        public IActionResult Leave([FromBody] PartyIdRequest body) => Run(() => { PartyManager.Remove(body?.Id, UserId, UserId); return Ok(); });
+        public IActionResult Leave([FromBody] PartyIdRequest body) => Run(() => { PartyManager.Remove(body?.Id, UserId, UserId, SessionId); return Ok(); });
+
+        /// <summary>
+        /// The server's clock, as fast as it can answer: <c>{serverNowUtc}</c>. Players time a few of these, keep the
+        /// quickest round trip, and take the server's time as halfway through it, to line up with the party to a few ms.
+        /// </summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("clock")]
+        public IActionResult Clock() => Ok(new { serverNowUtc = DateTime.UtcNow });
 
         /// <summary>Ends the party for everyone and deletes its guests' Pass accounts. Host only.</summary>
         [Authorize(Roles = "Admin,User")]
@@ -135,7 +156,7 @@ namespace MelonWebApi.Controllers
         public IActionResult Join([FromBody] PartyJoinRequest body) => Run(() =>
         {
             var signedIn = User.Identity?.IsAuthenticated == true ? UserId : null;
-            var r = PartyManager.Join(body?.Code, body?.Name, signedIn, signedIn != null ? Username : null, Address);
+            var r = PartyManager.Join(body?.Code, body?.Name, signedIn, signedIn != null ? Username : null, Address, signedIn != null ? SessionId : null);
             return Ok(new { requestId = r.RequestId, secret = r.Secret, partyId = r.PartyId, joined = r.Joined });
         });
 
