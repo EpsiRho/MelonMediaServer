@@ -12,6 +12,12 @@ namespace MelonWebApi.Services;
 /// </summary>
 internal static class AnimatedArt
 {
+    /// <summary>
+    /// Largest animated upload, in bytes: GIFs are big (50 frames at 900 px easily pass 20 MB) and can't be re-encoded
+    /// smaller here, so they get more room than still pictures. The administrator's artwork limit when that is larger.
+    /// </summary>
+    public static long MaxBytes => Math.Max(80L * 1024 * 1024, MelonWebApi.Middleware.UploadLimitAttribute.Bytes(MelonWebApi.Middleware.UploadKind.Artwork));
+
     /// <summary>Most frames an uploaded animation may have.</summary>
     public const int MaxFrames = 2000;
     /// <summary>Longest side an uploaded animation may have (it can't be scaled down without losing the animation).</summary>
