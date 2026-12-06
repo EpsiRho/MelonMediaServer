@@ -1,0 +1,477 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Melon.Models;
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+namespace Melon.LocalClasses;
+
+/// <summary>
+/// Listening Parties: one song list that everybody in the party plays at the same time. The server is the clock
+/// (<see cref="Party.PositionMs"/> at <see cref="Party.AnchorUtc"/>), every change is sent to every member's socket as
+/// "PARTY STATE:{json}", and players correct their own drift against it.
+/// Guests without an account join with an invite code; when the host lets them in they get a Pass account that only
+/// lives as long as the party, can stream only the party's current and next song, and keeps no stats.
+/// </summary>
+public static class PartyManager
+{
+    private static IMongoDatabase Db => StateManager.DbClient.GetDatabase("Melon");
+    private static IMongoCollection<Party> Parties => Db.GetCollection<Party>("Parties");
+    private static IMongoCollection<User> Users => Db.GetCollection<User>("Users");
+    private static IMongoCollection<Track> Tracks => Db.GetCollection<Track>("Tracks");
+
+    private static readonly object Lock = new();
+    private static Dictionary<string, Party>? cache;
+    public static readonly TimeSpan InviteLifetime = TimeSpan.FromHours(12);
+    public const int MaxTracks = 2000, MaxMembers = 50, MaxPartiesPerHost = 3;
+    private const string CodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private static Dictionary<string, Party> All
+    {
+        get
+        {
+            if (cache != null) return cache;
+            var loaded = new Dictionary<string, Party>();
+            try { foreach (var p in Parties.Find(_ => true).ToList()) loaded[p._id] = p; } catch (Exception) { }
+            cache = loaded;
+            return cache;
+        }
+    }
+
+    public sealed class PartyException(int status, string message) : Exception(message) { public int Status { get; } = status; }
+    private static PartyException NotFound() => new(404, "That party doesn't exist or has ended.");
+    private static PartyException Forbidden(string what) => new(403, $"The host hasn't let you {what} in this party.");
+
+    // ---------------------------------------------------------------- reading
+
+    /// <summary>The party as clients see it: everything but the invite hash, plus the server's clock and what the caller may do.</summary>
+    public static object View(Party p, string? userId)
+    {
+        var me = p.Members.FirstOrDefault(m => m.UserId == userId);
+        return new
+        {
+            id = p._id, name = p.Name, hostId = p.HostId, hostName = p.HostName,
+            members = p.Members.Select(m => new { m.UserId, m.Username, m.Guest, perms = m.UserId == p.HostId ? All_ : m.Perms, m.JoinedUtc }),
+            defaultPerms = p.DefaultPerms, tracks = p.Tracks, index = p.Index, playing = p.Playing,
+            positionMs = p.PositionMs, anchorUtc = p.AnchorUtc, serverNowUtc = DateTime.UtcNow, version = p.Version,
+            createdUtc = p.CreatedUtc, isHost = p.HostId == userId,
+            myPerms = me == null ? null : (me.UserId == p.HostId ? All_ : me.Perms),
+        };
+    }
+    private static readonly PartyPerms All_ = new() { PlayPause = true, Skip = true, Add = true, Edit = true };
+
+    public static Party Get(string? id, string userId)
+    {
+        lock (Lock)
+        {
+            if (id == null || !All.TryGetValue(id, out var p)) throw NotFound();
+            if (!p.Members.Any(m => m.UserId == userId)) throw NotFound();
+            return p;
+        }
+    }
+
+    public static List<Party> Mine(string userId)
+    {
+        lock (Lock) return All.Values.Where(p => p.Members.Any(m => m.UserId == userId)).OrderByDescending(p => p.CreatedUtc).ToList();
+    }
+
+    /// <summary>Pass guests may stream only the song their party is on and the one after it (so it can be buffered).</summary>
+    public static bool PassMayStream(string? userId, string? trackId)
+    {
+        if (userId == null || trackId == null) return false;
+        lock (Lock)
+        {
+            foreach (var p in All.Values)
+            {
+                if (!p.Members.Any(m => m.UserId == userId)) continue;
+                for (int i = p.Index; i <= p.Index + 1 && i < p.Tracks.Count; i++)
+                    if (i >= 0 && p.Tracks[i].TrackId == trackId) return true;
+            }
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- the host
+
+    public static Party Create(string userId, string username, string? name)
+    {
+        lock (Lock)
+        {
+            if (All.Values.Count(p => p.HostId == userId) >= MaxPartiesPerHost) throw new PartyException(429, "You already host 3 parties. End one first.");
+            var p = new Party
+            {
+                _id = ObjectId.GenerateNewId().ToString(), Name = Clean(name, $"{username}'s party"), HostId = userId, HostName = username,
+                CreatedUtc = DateTime.UtcNow, AnchorUtc = DateTime.UtcNow,
+                Members = [new PartyMember { UserId = userId, Username = username, Perms = All_.Copy(), JoinedUtc = DateTime.UtcNow }],
+            };
+            All[p._id] = p;
+            Save(p);
+            return p;
+        }
+    }
+
+    /// <summary>A new invite code for the party (the old one stops working). Host only.</summary>
+    public static (string Code, DateTime ExpiresUtc) Invite(string id, string userId)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            if (p.HostId != userId) throw new PartyException(403, "Only the host can invite people.");
+            var code = new string(Enumerable.Range(0, 10).Select(_ => CodeAlphabet[RandomNumberGenerator.GetInt32(CodeAlphabet.Length)]).ToArray());
+            p.InviteHash = AuthSessions.Hash(code);
+            p.InviteExpiresUtc = DateTime.UtcNow + InviteLifetime;
+            Save(p, broadcast: false);
+            return (code, p.InviteExpiresUtc);
+        }
+    }
+
+    public static void Update(string id, string userId, string? name, PartyPerms? defaults)
+    {
+        lock (Lock)
+        {
+            var p = HostOnly(id, userId);
+            if (name != null) p.Name = Clean(name, p.Name);
+            if (defaults != null) p.DefaultPerms = defaults.Copy();
+            Save(p);
+        }
+    }
+
+    public static void SetPerms(string id, string userId, string memberId, PartyPerms perms)
+    {
+        lock (Lock)
+        {
+            var p = HostOnly(id, userId);
+            var m = p.Members.FirstOrDefault(x => x.UserId == memberId) ?? throw new PartyException(404, "They're not in this party.");
+            if (m.UserId != p.HostId) m.Perms = perms.Copy();
+            Save(p);
+        }
+    }
+
+    /// <summary>Takes someone out of the party (the host), or the caller leaves. A host leaving ends the party.</summary>
+    public static void Remove(string id, string userId, string memberId)
+    {
+        PartyMember? gone;
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            if (memberId != userId && p.HostId != userId) throw new PartyException(403, "Only the host can remove people.");
+            if (memberId == p.HostId) { End(id, p.HostId); return; }
+            gone = p.Members.FirstOrDefault(x => x.UserId == memberId);
+            if (gone == null) return;
+            p.Members.Remove(gone);
+            Save(p);
+        }
+        StreamManager.SendToUsers([memberId], "PARTY ENDED:" + id);
+        if (gone.Guest) DeleteGuest(gone.UserId);
+    }
+
+    public static void End(string id, string userId)
+    {
+        Party p;
+        lock (Lock)
+        {
+            p = HostOnly(id, userId);
+            All.Remove(id);
+            try { Parties.DeleteOne(x => x._id == id); } catch (Exception) { }
+            foreach (var r in Requests.Values.Where(r => r.PartyId == id).ToList()) Requests.Remove(r.Id);
+        }
+        StreamManager.SendToUsers(p.Members.Select(m => m.UserId), "PARTY ENDED:" + id);
+        foreach (var g in p.Members.Where(m => m.Guest)) DeleteGuest(g.UserId);
+    }
+
+    private static Party HostOnly(string id, string userId)
+    {
+        var p = Get(id, userId);
+        if (p.HostId != userId) throw new PartyException(403, "Only the host can change that.");
+        return p;
+    }
+
+    private static void DeleteGuest(string userId)
+    {
+        try
+        {
+            AuthSessions.RevokeAll(userId);
+            Users.DeleteOne(u => u._id == userId && u.Type == "Pass");
+        }
+        catch (Exception) { }
+    }
+
+    // ---------------------------------------------------------------- the song list
+
+    public static void Add(string id, string userId, IEnumerable<string> trackIds, bool next)
+    {
+        var ids = trackIds.Where(t => !string.IsNullOrWhiteSpace(t)).Take(500).ToList();
+        if (ids.Count == 0) return;
+        var found = Tracks.Find(Builders<Track>.Filter.In(t => t._id, ids)).ToList().ToDictionary(t => t._id);
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            var me = Member(p, userId);
+            if (!Can(p, me, x => x.Add)) throw Forbidden("add songs");
+            if (p.Tracks.Count + ids.Count > MaxTracks) throw new PartyException(400, $"A party holds up to {MaxTracks} songs.");
+            var entries = ids.Where(found.ContainsKey).Select(tid =>
+            {
+                var t = found[tid];
+                double.TryParse(t.Duration, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ms);
+                return new PartyTrack
+                {
+                    Id = ObjectId.GenerateNewId().ToString(), TrackId = t._id, Name = t.Name, AlbumId = t.Album?._id, DurationMs = ms,
+                    Artists = string.Join(", ", (t.TrackArtists ?? []).Select(a => a.Name)), AddedBy = userId, AddedByName = me.Username, AddedUtc = DateTime.UtcNow,
+                };
+            }).ToList();
+            bool wasEmpty = p.Tracks.Count == 0 || p.Index >= p.Tracks.Count;
+            int at = next ? Math.Min(p.Index + 1, p.Tracks.Count) : p.Tracks.Count;
+            if (p.Tracks.Count == 0) at = 0;
+            p.Tracks.InsertRange(at, entries);
+            if (wasEmpty) { p.Index = Math.Min(p.Index, p.Tracks.Count - 1); Anchor(p, 0); }
+            Save(p);
+        }
+    }
+
+    public static void RemoveTrack(string id, string userId, string entryId)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            var me = Member(p, userId);
+            int i = p.Tracks.FindIndex(t => t.Id == entryId);
+            if (i < 0) return;
+            if (p.Tracks[i].AddedBy != userId && !Can(p, me, x => x.Edit)) throw Forbidden("remove songs");
+            p.Tracks.RemoveAt(i);
+            if (i < p.Index) p.Index--;
+            else if (i == p.Index) { if (p.Index >= p.Tracks.Count) { p.Index = Math.Max(0, p.Tracks.Count - 1); p.Playing = false; } Anchor(p, 0); }
+            Save(p);
+        }
+    }
+
+    public static void Move(string id, string userId, string entryId, int to)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            if (!Can(p, Member(p, userId), x => x.Edit)) throw Forbidden("reorder songs");
+            int from = p.Tracks.FindIndex(t => t.Id == entryId);
+            if (from < 0) return;
+            to = Math.Clamp(to, 0, p.Tracks.Count - 1);
+            var current = p.Tracks.ElementAtOrDefault(p.Index)?.Id;
+            var e = p.Tracks[from];
+            p.Tracks.RemoveAt(from);
+            p.Tracks.Insert(to, e);
+            if (current != null) p.Index = p.Tracks.FindIndex(t => t.Id == current);
+            Save(p);
+        }
+    }
+
+    // ---------------------------------------------------------------- playback
+
+    /// <summary>play, pause, seek (positionMs), next, previous, jump (entryId), ended (entryId: a player finished that song).</summary>
+    public static void Control(string id, string userId, string? action, double? positionMs, string? entryId)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            var me = Member(p, userId);
+            double pos = Position(p);
+            switch (action?.ToLowerInvariant())
+            {
+                case "play":
+                    if (!Can(p, me, x => x.PlayPause)) throw Forbidden("play and pause");
+                    if (p.Tracks.Count == 0) return;
+                    if (p.Index >= p.Tracks.Count) { p.Index = 0; pos = 0; }
+                    p.Playing = true; Anchor(p, pos); break;
+                case "pause":
+                    if (!Can(p, me, x => x.PlayPause)) throw Forbidden("play and pause");
+                    p.Playing = false; Anchor(p, pos); break;
+                case "seek":
+                    if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
+                    Anchor(p, Math.Max(0, positionMs ?? 0)); break;
+                case "next":
+                    if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
+                    Advance(p); break;
+                case "previous":
+                    if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
+                    // Like every player: back to the start first, to the song before only near its start.
+                    if (pos < 3000 && p.Index > 0) p.Index--;
+                    Anchor(p, 0); break;
+                case "jump":
+                    if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
+                    int j = p.Tracks.FindIndex(t => t.Id == entryId);
+                    if (j < 0) return;
+                    p.Index = j; p.Playing = true; Anchor(p, 0); break;
+                case "ended":
+                    // Every player reports the end; only the first report for the song playing moves the party on.
+                    if (p.Tracks.ElementAtOrDefault(p.Index)?.Id != entryId) return;
+                    if (pos + 4000 < (p.Tracks[p.Index].DurationMs > 0 ? p.Tracks[p.Index].DurationMs : 0)) return;
+                    Advance(p); break;
+                default:
+                    throw new PartyException(400, "Unknown action.");
+            }
+            Save(p);
+        }
+    }
+
+    private static void Advance(Party p)
+    {
+        if (p.Index + 1 < p.Tracks.Count) { p.Index++; Anchor(p, 0); }
+        else { p.Index = p.Tracks.Count; p.Playing = false; Anchor(p, 0); }
+    }
+
+    private static double Position(Party p) =>
+        p.Playing ? p.PositionMs + (DateTime.UtcNow - p.AnchorUtc).TotalMilliseconds : p.PositionMs;
+
+    private static void Anchor(Party p, double positionMs) { p.PositionMs = positionMs; p.AnchorUtc = DateTime.UtcNow; }
+
+    // ---------------------------------------------------------------- joining
+
+    private sealed class JoinRequest
+    {
+        public required string Id, PartyId, Name, SecretHash; public string? UserId, Address;
+        public required DateTime CreatedUtc;
+        public bool Approved, Denied;
+        public AuthSessions.Issued? Tokens;
+    }
+    private static readonly Dictionary<string, JoinRequest> Requests = new();
+    public static readonly TimeSpan RequestLifetime = TimeSpan.FromMinutes(10);
+    public sealed record JoinStart(string RequestId, string Secret, string PartyId, bool Joined);
+
+    private static Party? ByCode(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return null;
+        var hash = AuthSessions.Hash(new string(code.ToUpperInvariant().Where(CodeAlphabet.Contains).ToArray()));
+        return All.Values.FirstOrDefault(p => p.InviteHash == hash && p.InviteExpiresUtc > DateTime.UtcNow);
+    }
+
+    /// <summary>For the join screen: the party's name and host, from an invite code.</summary>
+    public static (string Name, string Host, int Members)? Peek(string? code)
+    {
+        lock (Lock) { var p = ByCode(code); return p == null ? null : (p.Name, p.HostName, p.Members.Count); }
+    }
+
+    /// <summary>
+    /// Asks to join with an invite code. Signed-in users of this server (userId) ask as themselves; guests give a name
+    /// and get a Pass account once the host lets them in. The host sees "PARTY REQUEST:{json}" on their socket.
+    /// </summary>
+    public static JoinStart Join(string? code, string? name, string? userId, string? username, string? address)
+    {
+        JoinRequest r;
+        Party p;
+        lock (Lock)
+        {
+            PruneRequests();
+            p = ByCode(code) ?? throw new PartyException(404, "That invite is wrong or expired. Ask the host for a new one.");
+            if (userId != null && p.Members.Any(m => m.UserId == userId)) return new JoinStart("", "", p._id, true);
+            if (p.Members.Count >= MaxMembers) throw new PartyException(409, "This party is full.");
+            if (Requests.Values.Count(x => x.Address == address && !x.Approved && !x.Denied) >= 5 || Requests.Count >= 1000)
+                throw new PartyException(429, "Too many people are waiting to join. Try again in a few minutes.");
+            var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            r = new JoinRequest
+            {
+                Id = Guid.NewGuid().ToString("N"), PartyId = p._id, SecretHash = AuthSessions.Hash(secret), UserId = userId,
+                Name = userId != null && username != null ? username : Clean(name, "Guest"), Address = address, CreatedUtc = DateTime.UtcNow,
+            };
+            Requests[r.Id] = r;
+            StreamManager.SendToUsers([p.HostId], "PARTY REQUEST:" + JsonSerializer.Serialize(RequestView(r), Json));
+            return new JoinStart(r.Id, secret, p._id, false);
+        }
+    }
+
+    private static object RequestView(JoinRequest r) => new { id = r.Id, partyId = r.PartyId, name = r.Name, guest = r.UserId == null, createdUtc = r.CreatedUtc };
+
+    /// <summary>Who is waiting to join (host only).</summary>
+    public static List<object> Pending(string id, string userId)
+    {
+        lock (Lock)
+        {
+            HostOnly(id, userId);
+            PruneRequests();
+            return Requests.Values.Where(r => r.PartyId == id && !r.Approved && !r.Denied).OrderBy(r => r.CreatedUtc).Select(RequestView).ToList();
+        }
+    }
+
+    /// <summary>The host lets someone in (a guest gets a Pass account and session right here) or turns them away.</summary>
+    public static void Decide(string id, string userId, string requestId, bool approve, string? address)
+    {
+        JoinRequest r;
+        lock (Lock)
+        {
+            var p = HostOnly(id, userId);
+            if (!Requests.TryGetValue(requestId, out r!) || r.PartyId != id || r.Approved || r.Denied) throw new PartyException(404, "That request is gone.");
+            if (!approve) { r.Denied = true; return; }
+            if (p.Members.Count >= MaxMembers) throw new PartyException(409, "This party is full.");
+        }
+        string memberId, memberName;
+        bool guest = r.UserId == null;
+        if (guest)
+        {
+            var user = new User
+            {
+                _id = ObjectId.GenerateNewId().ToString(), Type = "Pass",
+                Username = $"{r.Name} ({Convert.ToHexString(RandomNumberGenerator.GetBytes(2))})",
+                Password = Security.HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), out var salt), Salt = salt,
+                Bio = "", FavTrack = "", FavAlbum = "", FavArtist = "", Friends = [], LastLogin = DateTime.UtcNow,
+            };
+            Users.InsertOne(user);
+            r.Tokens = AuthSessions.Start(user, $"Party guest: {r.Name}", r.Address);
+            memberId = user._id; memberName = r.Name;
+        }
+        else
+        {
+            memberId = r.UserId!; memberName = r.Name;
+        }
+        lock (Lock)
+        {
+            if (!All.TryGetValue(id, out var p)) { if (guest) DeleteGuest(memberId); throw NotFound(); }
+            if (!p.Members.Any(m => m.UserId == memberId))
+                p.Members.Add(new PartyMember { UserId = memberId, Username = memberName, Guest = guest, Perms = p.DefaultPerms.Copy(), JoinedUtc = DateTime.UtcNow });
+            r.Approved = true;
+            Save(p);
+        }
+    }
+
+    public enum PollState { Pending, Joined, Gone }
+
+    /// <summary>The person asking checks in: still waiting, in (with a guest's tokens, handed out once), or turned away / expired.</summary>
+    public static (PollState State, string? PartyId, AuthSessions.Issued? Tokens) Poll(string? requestId, string? secret)
+    {
+        lock (Lock)
+        {
+            PruneRequests();
+            if (requestId == null || secret == null || !Requests.TryGetValue(requestId, out var r)
+                || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(r.SecretHash), Encoding.ASCII.GetBytes(AuthSessions.Hash(secret))))
+                return (PollState.Gone, null, null);
+            if (r.Denied) { Requests.Remove(r.Id); return (PollState.Gone, null, null); }
+            if (!r.Approved) return (PollState.Pending, r.PartyId, null);
+            Requests.Remove(r.Id);
+            return (PollState.Joined, r.PartyId, r.Tokens);
+        }
+    }
+
+    private static void PruneRequests()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var r in Requests.Values.Where(r => r.CreatedUtc + RequestLifetime <= now).ToList()) Requests.Remove(r.Id);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static PartyMember Member(Party p, string userId) => p.Members.First(m => m.UserId == userId);
+    private static bool Can(Party p, PartyMember m, Func<PartyPerms, bool> what) => m.UserId == p.HostId || what(m.Perms);
+    private static string Clean(string? s, string fallback)
+    {
+        s = (s ?? "").Trim();
+        if (s.Length == 0) return fallback;
+        return new string(s.Where(c => !char.IsControl(c)).Take(64).ToArray());
+    }
+
+    /// <summary>Saves the party and sends its new state to everyone in it.</summary>
+    private static void Save(Party p, bool broadcast = true)
+    {
+        p.Version++;
+        try { Parties.ReplaceOne(x => x._id == p._id, p, new ReplaceOptions { IsUpsert = true }); } catch (Exception) { }
+        if (!broadcast) return;
+        foreach (var m in p.Members)
+            StreamManager.SendToUsers([m.UserId], "PARTY STATE:" + JsonSerializer.Serialize(View(p, m.UserId), Json));
+    }
+}
