@@ -84,6 +84,12 @@
                     <td>Admin, User</td>
                 </tr>
                 <tr>
+                    <td><code>/api/discover/rediscovery</code></td>
+                    <td>GET</td>
+                    <td>Songs you've drifted away from.</td>
+                    <td>Admin, User</td>
+                </tr>
+                <tr>
                     <td><code>/api/discover/deep-cuts</code></td>
                     <td>GET</td>
                     <td>Barely played tracks from the albums and artists you play most.</td>
@@ -285,6 +291,29 @@
         </ul>
         <p><strong>Example Request</strong> (using <code>curl</code>):</p>
         <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/discover/on-this-day?count=48"      -H "Authorization: Bearer &lt;User-JWT&gt;"</code></pre>
+        <hr>
+        <h3 id="discover-rediscovery">Rediscovery</h3>
+        <p>Songs you played over the last 371 days but not lately (21 quiet days and played on 2+ days or 3+ times;
+            14 days and 2 plays when that finds too few), plus all-time favorites you haven't heard in that time.
+            They're shuffled with weights that favor more plays and longer quiet, seeded by the server's date, so the
+            list holds still for the day. Songs no longer in the library are left out. Servers list
+            <code>rediscovery</code> in <code>api/search/features</code>.</p>
+        <p><strong>Details</strong>:</p>
+        <ul>
+            <li><strong>Endpoint</strong>: <code>/api/discover/rediscovery</code></li>
+            <li><strong>Method</strong>: <code>GET</code></li>
+            <li><strong>Authorization</strong>: JWT with Admin or User role</li>
+        </ul>
+        <p><strong>Parameters</strong>:</p>
+        <ul>
+            <li><strong>count</strong> (int, optional): How many to return (default is 50).</li>
+        </ul>
+        <p><strong>Responses</strong>:</p>
+        <ul>
+            <li><strong>200 OK</strong>: Returns a list of <a href="/models/DbLink.html">DbLinks</a>, best first.</li>
+        </ul>
+        <p><strong>Example Request</strong> (using <code>curl</code>):</p>
+        <pre><code class="lang-bash">curl -X GET "https://your-melon-server.com/api/discover/rediscovery?count=50"      -H "Authorization: Bearer &lt;User-JWT&gt;"</code></pre>
         <hr>
         <h3 id="discover-deep-cuts">Deep Cuts</h3>
         <p>Takes your top 25 albums and top 15 artists by plays, then picks their tracks you've played
