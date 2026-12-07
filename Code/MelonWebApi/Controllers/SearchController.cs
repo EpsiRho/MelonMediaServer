@@ -39,7 +39,7 @@ namespace MelonWebApi.Controllers
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("features")]
-        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist", "queue-last-listen", "rating-sort", "search-total", "artist-partial-edit", "playlist-import-id", "mix-details", "mix-library", "playlist-find", "mix-art", "art-keys", "art-default", "art-user-default", "album-art-delete", "mix-moderation", "lyrics-edit", "edit-links", "track-links", "album-art-to-tracks", "stats-v2", "last-played-filters", "list-member-filters", "mix-search-filters", "fuzzy-match", "art-user-picks", "animated-art", "loudness" }) { StatusCode = 200 };
+        public ObjectResult Features() => new ObjectResult(new List<string> { "stat-filters", "top-rated", "oracle", "eq", "filter-values-with-semicolons", "opus-transcode", "opus-caf", "chapters", "cast-v2", "mix-tags", "update-status", "oracle-artist", "queue-last-listen", "rating-sort", "search-total", "artist-partial-edit", "playlist-import-id", "mix-details", "mix-library", "playlist-find", "mix-art", "art-keys", "art-default", "art-user-default", "album-art-delete", "mix-moderation", "lyrics-edit", "edit-links", "track-links", "album-art-to-tracks", "stats-v2", "last-played-filters", "list-member-filters", "mix-search-filters", "fuzzy-match", "art-user-picks", "animated-art", "recent-before", "stats-timeline", "rediscovery", "loudness" }) { StatusCode = 200 };
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("tracks")]

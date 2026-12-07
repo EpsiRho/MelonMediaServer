@@ -494,13 +494,7 @@ namespace MelonWebApi.Controllers
             }
 
             statFilter = statFilter & Builders<PlayStat>.Filter.Eq(x => x.Type, "Play");
-            var stats = StatsCollection.Find(statFilter).ToList();
-
-            double total = 0;
-            foreach(var stat in stats)
-            {
-                total += Convert.ToDouble(stat.Duration);
-            }
+            double total = StatsQueries.TotalDuration(StatsCollection, statFilter);
 
             args.SendEvent("Listening time sent", 200, Program.mWebApi);
             return new ObjectResult(total) { StatusCode = 200 };
@@ -566,13 +560,8 @@ namespace MelonWebApi.Controllers
                 statFilter = statFilter & Builders<PlayStat>.Filter.Gte(x => x.LogDate, gtdt);
             }
 
-            var stats = StatsCollection.Find(statFilter).ToList();
-
-            var tracks = stats.GroupBy(stat => stat.TrackId)
-                              .Select(group => new { Name = group.Key, Count = group.Count() })
-                              .OrderByDescending(x => x.Count)
-                              .Take(new Range(page * count, (page * count) + count))
-                              .ToDictionary(g => g.Name, g => g.Count);
+            // Counted in Mongo: loading every play into memory took seconds and hundreds of MB on long histories.
+            var tracks = StatsQueries.TopCounts(StatsCollection, statFilter, "TrackId", false, page, count);
 
             args.SendEvent("Top tracks sent", 200, Program.mWebApi);
             return new ObjectResult(tracks) { StatusCode = 200 };
@@ -638,13 +627,8 @@ namespace MelonWebApi.Controllers
                 statFilter = statFilter & Builders<PlayStat>.Filter.Gte(x => x.LogDate, gtdt);
             }
 
-            var stats = StatsCollection.Find(statFilter).ToList();
-
-            var albums = stats.GroupBy(stat => stat.AlbumId)
-                              .Select(group => new { Name = group.Key, Count = group.Count() })
-                              .OrderByDescending(x => x.Count)
-                              .Take(new Range(page * count, (page * count) + count))
-                              .ToDictionary(g => g.Name, g => g.Count);
+            // Counted in Mongo: loading every play into memory took seconds and hundreds of MB on long histories.
+            var albums = StatsQueries.TopCounts(StatsCollection, statFilter, "AlbumId", false, page, count);
 
             args.SendEvent("Top albums sent", 200, Program.mWebApi);
             return new ObjectResult(albums) { StatusCode = 200 };
@@ -710,14 +694,8 @@ namespace MelonWebApi.Controllers
                 statFilter = statFilter & Builders<PlayStat>.Filter.Gte(x => x.LogDate, gtdt);
             }
 
-            var stats = StatsCollection.Find(statFilter).ToList();
-
-            var artists = stats.SelectMany(obj => obj.ArtistIds)
-                               .GroupBy(x => x)
-                               .Select(group => new { Name = group.Key, Count = group.Count() })
-                               .OrderByDescending(x => x.Count)
-                               .Take(new Range(page * count, (page * count) + count))
-                               .ToDictionary(g => g.Name, g => g.Count);
+            // Counted in Mongo: loading every play into memory took seconds and hundreds of MB on long histories.
+            var artists = StatsQueries.TopCounts(StatsCollection, statFilter, "ArtistIds", true, page, count);
 
             args.SendEvent("Top artists sent", 200, Program.mWebApi);
             return new ObjectResult(artists) { StatusCode = 200 };
@@ -783,14 +761,8 @@ namespace MelonWebApi.Controllers
                 statFilter = statFilter & Builders<PlayStat>.Filter.Gte(x => x.LogDate, gtdt);
             }
 
-            var stats = StatsCollection.Find(statFilter).ToList();
-
-            var genres = stats.SelectMany(obj => obj.Genres)
-                               .GroupBy(x => x)
-                               .Select(group => new { Name = group.Key, Count = group.Count() })
-                               .OrderByDescending(x => x.Count)
-                               .Take(new Range(page * count, (page * count) + count))
-                               .ToDictionary(g => g.Name, g => g.Count);
+            // Counted in Mongo: loading every play into memory took seconds and hundreds of MB on long histories.
+            var genres = StatsQueries.TopCounts(StatsCollection, statFilter, "Genres", true, page, count);
 
             args.SendEvent("Top genres sent", 200, Program.mWebApi);
             return new ObjectResult(genres) { StatusCode = 200 };
@@ -798,7 +770,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("recent-tracks")]
-        public ObjectResult RecentTracks(string userId = "", string device = "", int page = 0, int count = 100, bool includeSkips = false)
+        public ObjectResult RecentTracks(string userId = "", string device = "", int page = 0, int count = 100, bool includeSkips = false, string before = "")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -808,8 +780,23 @@ namespace MelonWebApi.Controllers
                 { "userId", userId },
                 { "device", device },
                 { "page", page },
-                { "count", count }
+                { "count", count },
+                { "before", before }
             });
+
+            // "before" (servers with "recent-before"): the plays logged before this moment, newest first. Unlike
+            // page, a page far back costs the same as the first, since Mongo walks the index instead of skipping.
+            DateTime? beforeUtc = null;
+            if (!string.IsNullOrEmpty(before))
+            {
+                if (!DateTime.TryParse(before, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var b))
+                {
+                    args.SendEvent("Invalid before", 400, Program.mWebApi);
+                    return new ObjectResult("Invalid before") { StatusCode = 400 };
+                }
+                beforeUtc = b;
+            }
 
             var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
             var mongoDatabase = mongoClient.GetDatabase("Melon");
@@ -822,6 +809,7 @@ namespace MelonWebApi.Controllers
             var user = UsersCollection.Find(uFilter).FirstOrDefault();
 
             var statFilter = Builders<PlayStat>.Filter.Regex(x => x.Device, new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(device ?? ""), "i"));
+            if (beforeUtc is DateTime bu) statFilter = statFilter & Builders<PlayStat>.Filter.Lt(x => x.LogDate, bu);
             // Skips only when asked, so older clients still see plays alone.
             statFilter = statFilter & (includeSkips
                 ? Builders<PlayStat>.Filter.In(x => x.Type, new[] { "Play", "Skip" })
@@ -846,10 +834,12 @@ namespace MelonWebApi.Controllers
                 statFilter = statFilter & Builders<PlayStat>.Filter.Eq(x => x.UserId, userId);
             }
 
+            var proj = Builders<PlayStat>.Projection.Include(x => x.TrackId).Include(x => x.LogDate).Include(x => x.Device).Include(x => x.Type);
             var recentStats = StatsCollection.Find(statFilter)
                                              .Sort(Builders<PlayStat>.Sort.Descending(x=>x.LogDate))
-                                             .Skip(page*count)
+                                             .Skip(beforeUtc == null ? page*count : 0)
                                              .Limit(count)
+                                             .Project<PlayStat>(proj)
                                              .ToList();
 
             // A deleted track keeps its place in history, marked as removed.
@@ -858,6 +848,30 @@ namespace MelonWebApi.Controllers
 
             args.SendEvent("Recent tracks sent", 200, Program.mWebApi);
             return new ObjectResult(tracks) { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// The caller's whole play log in compact columns, oldest first, so a client can chart hundreds of thousands
+        /// of plays from one small answer. after (unix seconds) sends only plays logged after it.
+        /// </summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpGet("timeline")]
+        public ObjectResult Timeline(long? after = null)
+        {
+            var curId = ((ClaimsIdentity)User.Identity).Claims
+                      .Where(c => c.Type == ClaimTypes.UserData)
+                      .Select(c => c.Value).FirstOrDefault();
+            var args = new WebApiEventArgs("api/stats/timeline", curId, new Dictionary<string, object>()
+            {
+                { "after", after }
+            });
+
+            var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
+            var StatsCollection = mongoClient.GetDatabase("Melon").GetCollection<PlayStat>("Stats");
+            var result = StatsQueries.Timeline(StatsCollection, curId, after);
+
+            args.SendEvent("Timeline sent", 200, Program.mWebApi);
+            return new ObjectResult(result) { StatusCode = 200 };
         }
 
         [Authorize(Roles = "Admin,User,Pass")]
