@@ -53,6 +53,11 @@ namespace Melon.Models
         public string AddedBy { get; set; }
         public string AddedByName { get; set; }
         public DateTime AddedUtc { get; set; }
+        /// <summary>
+        /// The Melon server the song lives on: null for this one (the only kind today). Reserved for songs added by
+        /// guests from their own servers later, so clients can tell which server to stream each entry from.
+        /// </summary>
+        public string Source { get; set; }
     }
 
     /// <summary>

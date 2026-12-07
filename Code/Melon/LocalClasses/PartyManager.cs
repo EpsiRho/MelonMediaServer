@@ -421,6 +421,16 @@ public static class PartyManager
     // ---------------------------------------------------------------- nearby
 
     /// <summary>A member's device was heard from (its address, for nearby discovery). Not saved or sent: it's only kept in memory.</summary>
+    /// <summary>
+    /// Whose eyes a request reads lists with: a party guest (Pass) sees playlists and collections as the party's host
+    /// does, so it can add from them; everyone else as themselves.
+    /// </summary>
+    public static string ViewAs(System.Security.Claims.ClaimsPrincipal user, string curId)
+    {
+        if (curId == null || !user.IsInRole("Pass")) return curId;
+        lock (Lock) return All.Values.FirstOrDefault(p => p.Members.Any(m => m.UserId == curId))?.HostId ?? curId;
+    }
+
     public static void Seen(string? id, string userId, string? sessionId, string? address)
     {
         if (id == null || string.IsNullOrEmpty(address)) return;
