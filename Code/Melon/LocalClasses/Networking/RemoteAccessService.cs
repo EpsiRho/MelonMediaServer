@@ -32,7 +32,19 @@ public static class RemoteAccessService
 
     private static RemoteAccessStatus Off(string method) => new(false, method, false, false, false, null, 0, "Off", null);
 
-    public static RemoteAccessStatus Status { get { lock (Gate) return status with { LastOutsideUtc = lastOutsideUtc }; } }
+    /// <summary>The last check's result. An outside connection since then counts right away: "Waiting" becomes "Working"
+    /// without waiting for the next check (up to 10 minutes away).</summary>
+    public static RemoteAccessStatus Status
+    {
+        get
+        {
+            lock (Gate)
+            {
+                if (status.State == "Waiting" && lastOutsideUtc != null) return status with { State = "Working", Detail = status.Detail?.StartsWith("To check it works") == true ? null : status.Detail, LastOutsideUtc = lastOutsideUtc };
+                return status with { LastOutsideUtc = lastOutsideUtc };
+            }
+        }
+    }
 
     public static NetworkDiagnostics? LastDiagnostics
     {
@@ -180,7 +192,7 @@ public static class RemoteAccessService
             else
             {
                 state = "Waiting";
-                detail = problem ?? "Nobody has connected from outside yet. To check, open Galia or Watermelon away from home, or on mobile data with Wi-Fi off.";
+                detail = problem ?? "To check it works, open Galia or Watermelon away from home, or on mobile data with Wi-Fi off.";
                 if (problem == null && publicV6 != null && !routerPort)
                     detail += $" Most routers block incoming IPv6 until you allow it: if phones can't connect, allow TCP port {s.HttpsPort} to this computer in the router's IPv6 firewall.";
             }
