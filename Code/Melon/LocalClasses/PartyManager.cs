@@ -179,6 +179,39 @@ public static class PartyManager
         }
     }
 
+    public sealed record LocalParty(string Id, string Name, string Host, int Members, string? Song, string? Artists, string Link);
+
+    /// <summary>
+    /// Discoverable parties with someone active in the last two minutes, with a broadcast code and link, for the server's
+    /// own Wi-Fi broadcast (LocalBroadcast). The code is the same one members' devices broadcast.
+    /// </summary>
+    public static List<LocalParty> LocalBroadcasts()
+    {
+        var since = DateTime.UtcNow.AddMinutes(-2);
+        var outList = new List<LocalParty>();
+        lock (Lock)
+        {
+            foreach (var p in All.Values.Where(p => p.Discoverable && p.Members.Any(m => (m.Devices ?? []).Any(d => d.SeenUtc > since))))
+            {
+                if (!BroadcastCurrent.TryGetValue(p._id, out var cur) || cur.Expires < DateTime.UtcNow.AddHours(1))
+                {
+                    var code = new string(Enumerable.Range(0, 10).Select(_ => CodeAlphabet[RandomNumberGenerator.GetInt32(CodeAlphabet.Length)]).ToArray());
+                    cur = (code, DateTime.UtcNow + BroadcastLifetime);
+                    BroadcastCurrent[p._id] = cur;
+                    var list = BroadcastCodes.TryGetValue(p._id, out var l) ? l : BroadcastCodes[p._id] = new();
+                    list.RemoveAll(x => x.Expires < DateTime.UtcNow);
+                    list.Add((AuthSessions.Hash(code), cur.Expires));
+                    if (list.Count > 2) list.RemoveAt(0);
+                }
+                string link;
+                try { link = Melon.LocalClasses.Networking.RemoteAccessService.BuildLink("party", cur.Code); } catch (Exception) { continue; }
+                var song = p.Tracks.ElementAtOrDefault(p.Index);
+                outList.Add(new LocalParty(p._id, p.Name, p.HostName, p.Members.Count, p.Playing ? song?.Name : null, p.Playing ? song?.Artists : null, link));
+            }
+        }
+        return outList;
+    }
+
     private static void ForgetBroadcast(string id) { BroadcastCodes.Remove(id); BroadcastCurrent.Remove(id); }
 
     public static void Update(string id, string userId, string? name, PartyPerms? defaults, bool? discoverable = null)
