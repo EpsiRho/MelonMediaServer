@@ -62,6 +62,7 @@ public static class PartyManager
             }),
             defaultPerms = p.DefaultPerms, tracks = p.Tracks, index = p.Index, playing = p.Playing,
             positionMs = p.PositionMs, anchorUtc = p.AnchorUtc, serverNowUtc = DateTime.UtcNow, version = p.Version,
+            repeatMode = p.RepeatMode ?? "off", discoverable = p.Discoverable,
             createdUtc = p.CreatedUtc, isHost = p.HostId == userId,
             myPerms = me == null ? null : (me.UserId == p.HostId ? All_ : me.Perms),
             here,
@@ -147,13 +148,14 @@ public static class PartyManager
         }
     }
 
-    public static void Update(string id, string userId, string? name, PartyPerms? defaults)
+    public static void Update(string id, string userId, string? name, PartyPerms? defaults, bool? discoverable = null)
     {
         lock (Lock)
         {
             var p = HostOnly(id, userId);
             if (name != null) p.Name = Clean(name, p.Name);
             if (defaults != null) p.DefaultPerms = defaults.Copy();
+            if (discoverable != null) p.Discoverable = discoverable.Value;
             Save(p);
         }
     }
@@ -266,7 +268,7 @@ public static class PartyManager
             int at = next ? Math.Min(p.Index + 1, p.Tracks.Count) : p.Tracks.Count;
             if (p.Tracks.Count == 0) at = 0;
             p.Tracks.InsertRange(at, entries);
-            if (wasEmpty) { p.Index = Math.Min(p.Index, p.Tracks.Count - 1); Anchor(p, 0); }
+            if (wasEmpty) { p.Index = Math.Min(p.Index, p.Tracks.Count - 1); AnchorAhead(p, 0, SongLead); }
             Save(p);
         }
     }
@@ -282,7 +284,7 @@ public static class PartyManager
             if (p.Tracks[i].AddedBy != userId && !Can(p, me, x => x.Edit)) throw Forbidden("remove songs");
             p.Tracks.RemoveAt(i);
             if (i < p.Index) p.Index--;
-            else if (i == p.Index) { if (p.Index >= p.Tracks.Count) { p.Index = Math.Max(0, p.Tracks.Count - 1); p.Playing = false; } Anchor(p, 0); }
+            else if (i == p.Index) { if (p.Index >= p.Tracks.Count) { p.Index = Math.Max(0, p.Tracks.Count - 1); p.Playing = false; } AnchorAhead(p, 0, SongLead); }
             Save(p);
         }
     }
@@ -305,7 +307,41 @@ public static class PartyManager
         }
     }
 
+    /// <summary>Shuffles the songs after the one playing (needs the reorder permission, Edit).</summary>
+    public static void Shuffle(string id, string userId)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            if (!Can(p, Member(p, userId), x => x.Edit)) throw Forbidden("shuffle the queue");
+            int from = Math.Clamp(p.Index + 1, 0, p.Tracks.Count);
+            var rest = p.Tracks.Skip(from).ToList();
+            for (int i = rest.Count - 1; i > 0; i--) { int j = RandomNumberGenerator.GetInt32(i + 1); (rest[i], rest[j]) = (rest[j], rest[i]); }
+            p.Tracks = p.Tracks.Take(from).Concat(rest).ToList();
+            Save(p);
+        }
+    }
+
+    /// <summary>Repeat: "off", "all" or "one" (needs the reorder permission, Edit).</summary>
+    public static void SetRepeat(string id, string userId, string? mode)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            if (!Can(p, Member(p, userId), x => x.Edit)) throw Forbidden("change repeat");
+            p.RepeatMode = mode?.ToLowerInvariant() is "all" or "one" ? mode.ToLowerInvariant() : "off";
+            Save(p);
+        }
+    }
+
     // ---------------------------------------------------------------- playback
+
+    /// <summary>
+    /// The start handshake: a change that starts sound (play, seek, a new song) is anchored a moment ahead, so every
+    /// player has time to get ready and they all start at the same instant (they wait until the anchor). Song changes
+    /// get longer, since a player may have to fetch the song first; one that's late joins in at the right place.
+    /// </summary>
+    private static readonly TimeSpan PlayLead = TimeSpan.FromMilliseconds(700), SongLead = TimeSpan.FromMilliseconds(1300);
 
     /// <summary>play, pause, seek (positionMs), next, previous, jump (entryId), ended (entryId: a player finished that song).</summary>
     public static void Control(string id, string userId, string? action, double? positionMs, string? entryId)
@@ -321,31 +357,38 @@ public static class PartyManager
                     if (!Can(p, me, x => x.PlayPause)) throw Forbidden("play and pause");
                     if (p.Tracks.Count == 0) return;
                     if (p.Index >= p.Tracks.Count) { p.Index = 0; pos = 0; }
-                    p.Playing = true; Anchor(p, pos); break;
+                    if (p.Playing) return;
+                    p.Playing = true; AnchorAhead(p, pos, PlayLead); break;
                 case "pause":
                     if (!Can(p, me, x => x.PlayPause)) throw Forbidden("play and pause");
                     p.Playing = false; Anchor(p, pos); break;
                 case "seek":
                     if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
-                    Anchor(p, Math.Max(0, positionMs ?? 0)); break;
+                    AnchorAhead(p, Math.Max(0, positionMs ?? 0), PlayLead); break;
                 case "next":
                     if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
-                    Advance(p); break;
+                    Advance(p, null); break;
                 case "previous":
                     if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
                     // Like every player: back to the start first, to the song before only near its start.
-                    if (pos < 3000 && p.Index > 0) p.Index--;
-                    Anchor(p, 0); break;
+                    if (pos < 3000 && p.Index > 0) { p.Index--; AnchorAhead(p, 0, SongLead); }
+                    else AnchorAhead(p, 0, PlayLead);
+                    break;
                 case "jump":
                     if (!Can(p, me, x => x.Skip)) throw Forbidden("skip");
                     int j = p.Tracks.FindIndex(t => t.Id == entryId);
                     if (j < 0) return;
-                    p.Index = j; p.Playing = true; Anchor(p, 0); break;
+                    p.Index = j; p.Playing = true; AnchorAhead(p, 0, SongLead); break;
                 case "ended":
                     // Every player reports the end; only the first report for the song playing moves the party on.
                     if (p.Tracks.ElementAtOrDefault(p.Index)?.Id != entryId) return;
-                    if (pos + 4000 < (p.Tracks[p.Index].DurationMs > 0 ? p.Tracks[p.Index].DurationMs : 0)) return;
-                    Advance(p); break;
+                    double dur = p.Tracks[p.Index].DurationMs > 0 ? p.Tracks[p.Index].DurationMs : 0;
+                    if (pos + 4000 < dur) return;
+                    // The next song starts the instant this one ended on the party's clock, not when the report came
+                    // in: players that went on gaplessly by themselves are then already in step with it.
+                    var endedAt = p.AnchorUtc.AddMilliseconds(Math.Max(0, dur - p.PositionMs));
+                    Advance(p, endedAt < DateTime.UtcNow.AddSeconds(-3) ? null : endedAt);
+                    break;
                 default:
                     throw new PartyException(400, "Unknown action.");
             }
@@ -353,16 +396,88 @@ public static class PartyManager
         }
     }
 
-    private static void Advance(Party p)
+    /// <summary>The next song. <paramref name="at"/>: when the last one ended on its own (gapless), else now plus the lead.</summary>
+    private static void Advance(Party p, DateTime? at)
     {
-        if (p.Index + 1 < p.Tracks.Count) { p.Index++; Anchor(p, 0); }
-        else { p.Index = p.Tracks.Count; p.Playing = false; Anchor(p, 0); }
+        var when = at ?? DateTime.UtcNow + SongLead;
+        bool natural = at != null;
+        if (natural && p.RepeatMode == "one" && p.Index < p.Tracks.Count) { p.PositionMs = 0; p.AnchorUtc = when; return; }
+        if (p.Index + 1 < p.Tracks.Count) p.Index++;
+        else if (p.RepeatMode is "all" or "one" && p.Tracks.Count > 0) p.Index = 0;
+        else { p.Index = p.Tracks.Count; p.Playing = false; Anchor(p, 0); return; }
+        p.PositionMs = 0; p.AnchorUtc = when;
     }
 
-    private static double Position(Party p) =>
-        p.Playing ? p.PositionMs + (DateTime.UtcNow - p.AnchorUtc).TotalMilliseconds : p.PositionMs;
+    /// <summary>Where the party is in the song now. Before the anchor (a start that's still ahead) it waits at PositionMs.</summary>
+    private static double Position(Party p)
+    {
+        var now = DateTime.UtcNow;
+        return p.Playing && now > p.AnchorUtc ? p.PositionMs + (now - p.AnchorUtc).TotalMilliseconds : p.PositionMs;
+    }
 
     private static void Anchor(Party p, double positionMs) { p.PositionMs = positionMs; p.AnchorUtc = DateTime.UtcNow; }
+    private static void AnchorAhead(Party p, double positionMs, TimeSpan lead) { p.PositionMs = positionMs; p.AnchorUtc = DateTime.UtcNow + lead; }
+
+    // ---------------------------------------------------------------- nearby
+
+    /// <summary>A member's device was heard from (its address, for nearby discovery). Not saved or sent: it's only kept in memory.</summary>
+    public static void Seen(string? id, string userId, string? sessionId, string? address)
+    {
+        if (id == null || string.IsNullOrEmpty(address)) return;
+        lock (Lock)
+        {
+            if (!All.TryGetValue(id, out var p)) return;
+            var m = p.Members.FirstOrDefault(x => x.UserId == userId);
+            var d = m?.Devices?.FirstOrDefault(x => x.SessionId == (sessionId ?? "")) ?? m?.Devices?.FirstOrDefault();
+            if (d == null) return;
+            d.Address = address; d.SeenUtc = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>
+    /// Whether two addresses look like the same network: the same address (one router out to the internet), the same
+    /// /24 of a private IPv4 range, or the same /64 for IPv6.
+    /// </summary>
+    public static bool SameNetwork(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        if (!System.Net.IPAddress.TryParse(a, out var x) || !System.Net.IPAddress.TryParse(b, out var y)) return false;
+        if (x.IsIPv4MappedToIPv6) x = x.MapToIPv4();
+        if (y.IsIPv4MappedToIPv6) y = y.MapToIPv4();
+        if (x.Equals(y)) return !System.Net.IPAddress.IsLoopback(x) || System.Net.IPAddress.IsLoopback(y);
+        if (System.Net.IPAddress.IsLoopback(x) || System.Net.IPAddress.IsLoopback(y)) return false;
+        var bx = x.GetAddressBytes(); var by = y.GetAddressBytes();
+        if (bx.Length != by.Length) return false;
+        if (bx.Length == 4)
+        {
+            bool priv = bx[0] == 10 || (bx[0] == 172 && bx[1] >= 16 && bx[1] < 32) || (bx[0] == 192 && bx[1] == 168);
+            return priv && bx[0] == by[0] && bx[1] == by[1] && bx[2] == by[2];
+        }
+        for (int i = 0; i < 8; i++) if (bx[i] != by[i]) return false;
+        return true;
+    }
+
+    /// <summary>Discoverable parties with someone on the caller's network (heard from in the last two minutes), that the caller isn't in.</summary>
+    public static List<object> Nearby(string userId, string? address)
+    {
+        var since = DateTime.UtcNow.AddMinutes(-2);
+        lock (Lock)
+        {
+            return All.Values
+                .Where(p => p.Discoverable && !p.Members.Any(m => m.UserId == userId)
+                    && p.Members.Any(m => !m.Guest && (m.Devices ?? []).Any(d => d.SeenUtc > since && SameNetwork(d.Address, address))))
+                .OrderByDescending(p => p.Members.Count)
+                .Select(p =>
+                {
+                    var cur = p.Tracks.ElementAtOrDefault(p.Index);
+                    return (object)new
+                    {
+                        id = p._id, name = p.Name, hostName = p.HostName, members = p.Members.Count, playing = p.Playing && cur != null,
+                        current = cur == null ? null : new { name = cur.Name, artists = cur.Artists, albumId = cur.AlbumId },
+                    };
+                }).ToList();
+        }
+    }
 
     // ---------------------------------------------------------------- joining
 
@@ -394,14 +509,19 @@ public static class PartyManager
     /// Asks to join with an invite code. Signed-in users of this server (userId) ask as themselves; guests give a name
     /// and get a Pass account once the host lets them in. The host sees "PARTY REQUEST:{json}" on their socket.
     /// </summary>
-    public static JoinStart Join(string? code, string? name, string? userId, string? username, string? address, string? sessionId = null)
+    public static JoinStart Join(string? code, string? name, string? userId, string? username, string? address, string? sessionId = null, string? nearbyId = null)
     {
         JoinRequest r;
         Party p;
         lock (Lock)
         {
             PruneRequests();
-            p = ByCode(code) ?? throw new PartyException(404, "That invite is wrong or expired. Ask the host for a new one.");
+            // Without a code: a party found nearby (signed-in people only, and only while it's still nearby and discoverable).
+            Party? found = ByCode(code);
+            if (found == null && nearbyId != null && userId != null && All.TryGetValue(nearbyId, out var near) && near.Discoverable
+                && near.Members.Any(m => !m.Guest && (m.Devices ?? []).Any(d => d.SeenUtc > DateTime.UtcNow.AddMinutes(-2) && SameNetwork(d.Address, address))))
+                found = near;
+            p = found ?? throw new PartyException(404, "That invite is wrong or expired. Ask the host for a new one.");
             // Already in on another device: this one comes straight in, it's the same person.
             if (userId != null && p.Members.FirstOrDefault(m => m.UserId == userId) is { } already)
             {

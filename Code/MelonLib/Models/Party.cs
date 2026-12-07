@@ -36,6 +36,9 @@ namespace Melon.Models
         public string SessionId { get; set; }
         public string Name { get; set; }
         public DateTime JoinedUtc { get; set; }
+        /// <summary>The network address this device last reached the server from, and when (for nearby discovery).</summary>
+        public string Address { get; set; }
+        public DateTime SeenUtc { get; set; }
     }
 
     public class PartyTrack
@@ -70,6 +73,10 @@ namespace Melon.Models
         public bool Playing { get; set; }
         public double PositionMs { get; set; }
         public DateTime AnchorUtc { get; set; }
+        /// <summary>"off", "all" (back to the top after the last song) or "one" (the song plays again).</summary>
+        public string RepeatMode { get; set; } = "off";
+        /// <summary>People on the same network as someone in the party see it and can ask to join (on by default).</summary>
+        public bool Discoverable { get; set; } = true;
         /// <summary>Goes up on every change, so clients can drop stale updates.</summary>
         public long Version { get; set; }
         public DateTime CreatedUtc { get; set; }

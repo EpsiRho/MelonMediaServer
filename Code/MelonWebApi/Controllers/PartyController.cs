@@ -9,12 +9,13 @@ namespace MelonWebApi.Controllers
 {
     public sealed class PartyCreateRequest { public string Name { get; set; } }
     public sealed class PartyIdRequest { public string Id { get; set; } }
-    public sealed class PartyUpdateRequest { public string Id { get; set; } public string Name { get; set; } public PartyPerms DefaultPerms { get; set; } }
+    public sealed class PartyUpdateRequest { public string Id { get; set; } public string Name { get; set; } public PartyPerms DefaultPerms { get; set; } public bool? Discoverable { get; set; } }
+    public sealed class PartyRepeatRequest { public string Id { get; set; } public string Mode { get; set; } }
     public sealed class PartyMemberRequest { public string Id { get; set; } public string UserId { get; set; } public PartyPerms Perms { get; set; } }
     public sealed class PartyAddRequest { public string Id { get; set; } public List<string> TrackIds { get; set; } public bool Next { get; set; } }
     public sealed class PartyEntryRequest { public string Id { get; set; } public string EntryId { get; set; } public int To { get; set; } }
     public sealed class PartyControlRequest { public string Id { get; set; } public string Action { get; set; } public double? PositionMs { get; set; } public string EntryId { get; set; } }
-    public sealed class PartyJoinRequest { public string Code { get; set; } public string Name { get; set; } }
+    public sealed class PartyJoinRequest { public string Code { get; set; } public string Name { get; set; } public string PartyId { get; set; } }
     public sealed class PartyPollRequest { public string RequestId { get; set; } public string Secret { get; set; } }
     public sealed class PartyDecideRequest { public string Id { get; set; } public string RequestId { get; set; } public bool Approve { get; set; } = true; }
 
@@ -62,7 +63,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("get")]
-        public IActionResult Get(string id) => Run(() => Done(id));
+        public IActionResult Get(string id) => Run(() => { PartyManager.Seen(id, UserId, SessionId, Address); return Done(id); });
 
         /// <summary>A new invite (the old one stops working): <c>{code, link, expiresAt}</c>. Show <c>link</c> as a QR. Host only.</summary>
         [Authorize(Roles = "Admin,User")]
@@ -77,7 +78,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User")]
         [HttpPost("update")]
-        public IActionResult Update([FromBody] PartyUpdateRequest body) => Run(() => { PartyManager.Update(body?.Id, UserId, body?.Name, body?.DefaultPerms); return Done(body.Id); });
+        public IActionResult Update([FromBody] PartyUpdateRequest body) => Run(() => { PartyManager.Update(body?.Id, UserId, body?.Name, body?.DefaultPerms, body?.Discoverable); return Done(body.Id); });
 
         [Authorize(Roles = "Admin,User")]
         [HttpPost("perms")]
@@ -127,6 +128,24 @@ namespace MelonWebApi.Controllers
         [HttpPost("move")]
         public IActionResult Move([FromBody] PartyEntryRequest body) => Run(() => { PartyManager.Move(body?.Id, UserId, body?.EntryId, body?.To ?? 0); return Done(body.Id); });
 
+        /// <summary>Shuffles the songs after the one playing (reorder permission).</summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpPost("shuffle")]
+        public IActionResult Shuffle([FromBody] PartyIdRequest body) => Run(() => { PartyManager.Shuffle(body?.Id, UserId); return Done(body.Id); });
+
+        /// <summary>Repeat off / all / one (reorder permission).</summary>
+        [Authorize(Roles = "Admin,User,Pass")]
+        [HttpPost("repeat")]
+        public IActionResult Repeat([FromBody] PartyRepeatRequest body) => Run(() => { PartyManager.SetRepeat(body?.Id, UserId, body?.Mode); return Done(body.Id); });
+
+        /// <summary>
+        /// Parties on the caller's network (by the address devices reach this server from) that they could ask to join:
+        /// clients show these as "playing nearby". Join one with join and partyId instead of a code.
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpGet("nearby")]
+        public IActionResult Nearby() => Ok(PartyManager.Nearby(UserId, Address));
+
         /// <summary>action: play, pause, seek (positionMs), next, previous, jump (entryId), ended (entryId).</summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpPost("control")]
@@ -156,7 +175,7 @@ namespace MelonWebApi.Controllers
         public IActionResult Join([FromBody] PartyJoinRequest body) => Run(() =>
         {
             var signedIn = User.Identity?.IsAuthenticated == true ? UserId : null;
-            var r = PartyManager.Join(body?.Code, body?.Name, signedIn, signedIn != null ? Username : null, Address, signedIn != null ? SessionId : null);
+            var r = PartyManager.Join(body?.Code, body?.Name, signedIn, signedIn != null ? Username : null, Address, signedIn != null ? SessionId : null, body?.PartyId);
             return Ok(new { requestId = r.RequestId, secret = r.Secret, partyId = r.PartyId, joined = r.Joined });
         });
 
