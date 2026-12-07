@@ -95,7 +95,7 @@ namespace MelonWebApi.Controllers
 
         /// <summary>
         /// This device leaves. In on another device too: you stay in there. Otherwise you leave the party (a guest's Pass
-        /// account goes with them; the host leaving ends it).
+        /// account goes with them). The host leaving hands the party to a member who can run playback, or ends it.
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpPost("leave")]

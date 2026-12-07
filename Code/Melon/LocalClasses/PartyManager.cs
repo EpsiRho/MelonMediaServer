@@ -192,7 +192,15 @@ public static class PartyManager
                     return;
                 }
             }
-            if (memberId == p.HostId) { End(id, p.HostId); return; }
+            if (memberId == p.HostId)
+            {
+                // The host leaving hands the party to the longest-standing member who can run playback (not a guest);
+                // with nobody like that, the party ends.
+                var heir = p.Members.Where(m => m.UserId != p.HostId && !m.Guest && (m.Perms.PlayPause || m.Perms.Skip))
+                    .OrderBy(m => m.JoinedUtc).FirstOrDefault();
+                if (heir == null) { End(id, p.HostId); return; }
+                p.HostId = heir.UserId; p.HostName = heir.Username; heir.Perms = All_.Copy();
+            }
             p.Members.Remove(gone);
             Save(p);
         }
