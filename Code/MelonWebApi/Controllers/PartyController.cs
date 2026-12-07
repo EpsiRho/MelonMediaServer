@@ -144,7 +144,7 @@ namespace MelonWebApi.Controllers
         /// </summary>
         [Authorize(Roles = "Admin,User")]
         [HttpGet("nearby")]
-        public IActionResult Nearby() => Ok(PartyManager.Nearby(UserId, Address));
+        public IActionResult Nearby() => Ok(PartyManager.Nearby(UserId, Address, SessionId));
 
         /// <summary>action: play, pause, seek (positionMs), next, previous, jump (entryId), ended (entryId).</summary>
         [Authorize(Roles = "Admin,User,Pass")]

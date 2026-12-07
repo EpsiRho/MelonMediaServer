@@ -445,36 +445,92 @@ public static class PartyManager
     }
 
     /// <summary>
-    /// Whether two addresses look like the same network: the same address (one router out to the internet), the same
-    /// /24 of a private IPv4 range, or the same /64 for IPv6.
+    /// Whether two addresses look like the same network. Each address gets a few "network keys" and any shared key is a
+    /// match: the same public address (one router out to the internet), the same /24 of a private IPv4 range, the same
+    /// /64 for IPv6, or "lan", meaning the server's own network. Loopback (a client on the server's PC, like Galia next
+    /// to the server), link-local and any address inside one of the server's own interface subnets all count as "lan",
+    /// so a phone on the Wi-Fi pairs with a PC that reaches the server as 127.0.0.1, whatever mix of IPv4 and IPv6.
     /// </summary>
     public static bool SameNetwork(string? a, string? b)
     {
-        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
-        if (!System.Net.IPAddress.TryParse(a, out var x) || !System.Net.IPAddress.TryParse(b, out var y)) return false;
-        if (x.IsIPv4MappedToIPv6) x = x.MapToIPv4();
-        if (y.IsIPv4MappedToIPv6) y = y.MapToIPv4();
-        if (x.Equals(y)) return !System.Net.IPAddress.IsLoopback(x) || System.Net.IPAddress.IsLoopback(y);
-        if (System.Net.IPAddress.IsLoopback(x) || System.Net.IPAddress.IsLoopback(y)) return false;
-        var bx = x.GetAddressBytes(); var by = y.GetAddressBytes();
-        if (bx.Length != by.Length) return false;
-        if (bx.Length == 4)
-        {
-            bool priv = bx[0] == 10 || (bx[0] == 172 && bx[1] >= 16 && bx[1] < 32) || (bx[0] == 192 && bx[1] == 168);
-            return priv && bx[0] == by[0] && bx[1] == by[1] && bx[2] == by[2];
-        }
-        for (int i = 0; i < 8; i++) if (bx[i] != by[i]) return false;
-        return true;
+        var ka = NetworkKeys(a); if (ka.Count == 0) return false;
+        var kb = NetworkKeys(b);
+        return ka.Overlaps(kb);
     }
 
-    /// <summary>Discoverable parties with someone on the caller's network (heard from in the last two minutes), that the caller isn't in.</summary>
-    public static List<object> Nearby(string userId, string? address)
+    internal static HashSet<string> NetworkKeys(string? address)
+    {
+        var keys = new HashSet<string>();
+        if (string.IsNullOrEmpty(address) || !System.Net.IPAddress.TryParse(address, out var ip)) return keys;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal) { keys.Add("lan"); return keys; }
+        var bytes = ip.GetAddressBytes();
+        if (bytes.Length == 4)
+        {
+            bool priv = bytes[0] == 10 || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] < 32) || (bytes[0] == 192 && bytes[1] == 168)
+                || (bytes[0] == 169 && bytes[1] == 254);
+            keys.Add(priv ? $"v4:{bytes[0]}.{bytes[1]}.{bytes[2]}" : "ip:" + ip);
+        }
+        else keys.Add("v6:" + Convert.ToHexString(bytes, 0, 8));
+        foreach (var (net, prefix) in ServerSubnets())
+            if (InSubnet(ip, net, prefix)) { keys.Add("lan"); break; }
+        return keys;
+    }
+
+    private static List<(System.Net.IPAddress Net, int Prefix)> _subnets = new();
+    private static DateTime _subnetsAt = DateTime.MinValue;
+
+    /// <summary>This PC's own network interfaces (their address and prefix length), looked up at most once a minute.</summary>
+    private static List<(System.Net.IPAddress Net, int Prefix)> ServerSubnets()
+    {
+        if (DateTime.UtcNow - _subnetsAt < TimeSpan.FromMinutes(1)) return _subnets;
+        var list = new List<(System.Net.IPAddress, int)>();
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up
+                    || nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                foreach (var u in nic.GetIPProperties().UnicastAddresses)
+                {
+                    var addr = u.Address;
+                    if (System.Net.IPAddress.IsLoopback(addr) || addr.IsIPv6LinkLocal) continue;
+                    int prefix = u.PrefixLength;
+                    // Some platforms report 0 or a whole-address prefix; fall back to a /24 or /64.
+                    int max = addr.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128;
+                    if (prefix <= 0 || prefix >= max) prefix = max == 32 ? 24 : 64;
+                    if (max == 32 && prefix < 16) prefix = 16; // never call a huge range "this LAN"
+                    if (max == 128 && prefix < 48) prefix = 64;
+                    list.Add((addr, prefix));
+                }
+            }
+        }
+        catch { }
+        _subnets = list; _subnetsAt = DateTime.UtcNow;
+        return list;
+    }
+
+    private static bool InSubnet(System.Net.IPAddress ip, System.Net.IPAddress net, int prefix)
+    {
+        var x = ip.GetAddressBytes(); var y = net.GetAddressBytes();
+        if (x.Length != y.Length) return false;
+        int full = prefix / 8, rest = prefix % 8;
+        for (int i = 0; i < full; i++) if (x[i] != y[i]) return false;
+        if (rest == 0) return true;
+        int mask = 0xFF << (8 - rest) & 0xFF;
+        return (x[full] & mask) == (y[full] & mask);
+    }
+
+    /// <summary>Discoverable parties with someone on the caller's network (heard from in the last two minutes), that this device isn't in.</summary>
+    public static List<object> Nearby(string userId, string? address, string? sessionId = null)
     {
         var since = DateTime.UtcNow.AddMinutes(-2);
         lock (Lock)
         {
+            // The same account on another device (Galia hosting, the phone looking) still sees it: joining brings this
+            // device straight in. Only a device that's already in the party doesn't.
             return All.Values
-                .Where(p => p.Discoverable && !p.Members.Any(m => m.UserId == userId)
+                .Where(p => p.Discoverable && !p.Members.Any(m => m.UserId == userId && (m.Devices ?? []).Any(d => d.SessionId == (sessionId ?? "")))
                     && p.Members.Any(m => !m.Guest && (m.Devices ?? []).Any(d => d.SeenUtc > since && SameNetwork(d.Address, address))))
                 .OrderByDescending(p => p.Members.Count)
                 .Select(p =>
