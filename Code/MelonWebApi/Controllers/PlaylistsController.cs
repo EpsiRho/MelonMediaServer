@@ -383,6 +383,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            curId = PartyManager.ViewAs(User, curId); // a party guest sees lists as its host does
             var args = new WebApiEventArgs("api/playlists/get", curId, new Dictionary<string, object>()
                 {
                         { "id", id },
@@ -424,6 +425,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            curId = PartyManager.ViewAs(User, curId); // a party guest sees lists as its host does
             var args = new WebApiEventArgs("api/playlists/search", curId, new Dictionary<string, object>()
                 {
                         { "page", page },
@@ -475,6 +477,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            curId = PartyManager.ViewAs(User, curId); // a party guest sees lists as its host does
             var args = new WebApiEventArgs("api/palylists/get-tracks", curId, new Dictionary<string, object>()
                 {
                         { "id", id },
@@ -559,6 +562,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            curId = PartyManager.ViewAs(User, curId); // a party guest sees lists as its host does
             var args = new WebApiEventArgs("api/palylists/get-tracks", curId, new Dictionary<string, object>()
                 {
                         { "id", id },
@@ -640,6 +644,7 @@ namespace MelonWebApi.Controllers
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            curId = PartyManager.ViewAs(User, curId); // a party guest sees lists as its host does
             var args = new WebApiEventArgs("api/palylists/get-tracks", curId, new Dictionary<string, object>()
                 {
                         { "id", id },

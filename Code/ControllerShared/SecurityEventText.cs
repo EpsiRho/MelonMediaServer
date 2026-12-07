@@ -16,6 +16,7 @@ internal static class SecurityEventText
         SecurityEventKinds.SignOutEveryone => "Every device signed out",
         SecurityEventKinds.DeviceLinkCreated => "Sign-in code shown",
         SecurityEventKinds.DeviceLinkRedeemed => "Signed in with a code",
+        SecurityEventKinds.TvLinkApproved => "Approved a TV sign-in",
         SecurityEventKinds.AccountCreated => "Account created",
         SecurityEventKinds.AccountDeleted => "Account deleted",
         SecurityEventKinds.RoleChanged => "Account type changed",

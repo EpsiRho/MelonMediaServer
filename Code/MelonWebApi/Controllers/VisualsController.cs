@@ -43,7 +43,7 @@ namespace MelonWebApi.Controllers
         // ── Settings ─────────────────────────────────────────────────────────
 
         /// <summary>Whether visualizations are on, the default format and the limits for requested formats.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("settings")]
         public IActionResult GetSettings()
         {
@@ -90,10 +90,10 @@ namespace MelonWebApi.Controllers
         /// RMS loudness of <paramref name="width"/> equal slices of the track, normalised to the loudest (0–1), for a
         /// scrubber waveform. (Moved from api/download/track-wave, which still works.)
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("waveform")]
-        public ObjectResult Waveform(string id, float width)
+        public async Task<ObjectResult> Waveform(string id, float width)
         {
             var args = new WebApiEventArgs("api/visuals/waveform", CurrentUser, new Dictionary<string, object> { { "id", id }, { "width", width } });
             int w = (int)width;
@@ -109,7 +109,8 @@ namespace MelonWebApi.Controllers
                 return new ObjectResult("Track not found") { StatusCode = 404 };
             }
             float[] waveform;
-            try { waveform = ComputeWaveform(track.Path, w); }
+            try { waveform = await WaveformCache.GetAsync(track.Path, w, HttpContext.RequestAborted); }
+            catch (OperationCanceledException) { return new ObjectResult("") { StatusCode = 499 }; }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidDataException or FormatException)
             {
                 // Unsupported or invalid source audio is a media error.
@@ -118,6 +119,46 @@ namespace MelonWebApi.Controllers
             }
             args.SendEvent("Track waveform sent", 200, Program.mWebApi);
             return new ObjectResult(waveform) { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// Waveforms are a full decode of the song, so they're kept (the last 512, by file, change time and width), one
+        /// decode is shared by everyone asking for the same one, at most half the cores decode at once (the rest of the
+        /// server keeps answering however many arrive), and a file that won't decode is remembered for ten minutes
+        /// instead of being decoded again on every ask.
+        /// </summary>
+        internal static class WaveformCache
+        {
+            private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (float[] Wave, DateTime Used)> Done = new();
+            private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Exception Error, DateTime At)> Failed = new();
+            private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<float[]>>> Inflight = new();
+            private static readonly SemaphoreSlim Gate = new(Math.Max(1, Environment.ProcessorCount / 2));
+
+            public static async Task<float[]> GetAsync(string path, int w, CancellationToken ct)
+            {
+                var key = $"{path}|{System.IO.File.GetLastWriteTimeUtc(path).Ticks}|{w}";
+                if (Done.TryGetValue(key, out var hit)) { Done[key] = (hit.Wave, DateTime.UtcNow); return hit.Wave; }
+                if (Failed.TryGetValue(key, out var bad))
+                {
+                    if (DateTime.UtcNow - bad.At < TimeSpan.FromMinutes(10)) throw bad.Error;
+                    Failed.TryRemove(key, out _);
+                }
+                var lazy = Inflight.GetOrAdd(key, k => new Lazy<Task<float[]>>(() => Task.Run(async () =>
+                {
+                    await Gate.WaitAsync();
+                    try
+                    {
+                        var wave = ComputeWaveform(path, w);
+                        Done[k] = (wave, DateTime.UtcNow);
+                        if (Done.Count > 512)
+                            foreach (var old in Done.OrderBy(x => x.Value.Used).Take(Done.Count - 512).ToList()) Done.TryRemove(old.Key, out _);
+                        return wave;
+                    }
+                    catch (Exception ex) { Failed[k] = (ex, DateTime.UtcNow); throw; }
+                    finally { Gate.Release(); Inflight.TryRemove(k, out _); }
+                })));
+                return await lazy.Value.WaitAsync(ct);
+            }
         }
 
         internal static float[] ComputeWaveform(string path, int w)
@@ -154,7 +195,7 @@ namespace MelonWebApi.Controllers
         /// default (GET settings) and out-of-range ones are clamped to the limits. The file's header records the format
         /// actually used. Generated on first request, then served from the cache.
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("fvz")]
         public async Task<IActionResult> Fvz(string id, [FromQuery] VisualFormatRequest format)
@@ -182,13 +223,13 @@ namespace MelonWebApi.Controllers
         }
 
         /// <summary>Beat times with per-beat strength, sharpness and band levels, plus detected kick, snare and hat hits.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("beat-times")]
         public Task<IActionResult> BeatTimes(string id) => Analysis(id, beats: true);
 
         /// <summary>An energy curve plus labelled moments (soft, energetic, peak, build, drop, beatless, silence) and sections.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("moments")]
         public Task<IActionResult> Moments(string id) => Analysis(id, beats: false);
@@ -218,7 +259,7 @@ namespace MelonWebApi.Controllers
         /// Starts preparing data for upcoming tracks (typically the next few in the queue) in the background, in the
         /// format the client will ask for, so it's ready when playback reaches them. Returns 202 with the number queued.
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpPost("prefetch")]
         public IActionResult Prefetch([FromBody] VisualPrefetchRequest request)
         {

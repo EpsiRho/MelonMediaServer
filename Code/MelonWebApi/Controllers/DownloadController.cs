@@ -71,13 +71,15 @@ namespace MelonWebApi.Controllers
         /// The track file as stored. With <paramref name="eq"/> (an EQ filter id the user owns or that is public), the
         /// server decodes the track, applies the filter and sends it as a WAV that starts at once and supports Range.
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track")]
         public async Task<IActionResult> DownloadTrack(string id, string eq = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            // Party guests (Pass) stream only the song their Listening Party is on, and the next one.
+            if (User.IsInRole("Pass") && !PartyManager.PassMayStream(curId, id)) return StatusCode(403, "Guests can only play the party's current song.");
             var args = new WebApiEventArgs("api/download/track", curId, new Dictionary<string, object>()
             {
                 { "id", id },
@@ -138,13 +140,15 @@ namespace MelonWebApi.Controllers
         /// <paramref name="container"/> "ogg" (default) or "caf": Apple devices can't open Ogg, but play Opus in CAF
         /// natively and gaplessly (the encoder's start-up delay is recorded for the player to trim).
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track-transcode")]
         public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3", string container = "ogg")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
+            // Party guests (Pass) stream only the song their Listening Party is on, and the next one.
+            if (User.IsInRole("Pass") && !PartyManager.PassMayStream(curId, id)) return StatusCode(403, "Guests can only play the party's current song.");
             var args = new WebApiEventArgs("api/download/track-transcode", curId, new Dictionary<string, object>()
             {
                 { "id", id },
@@ -235,9 +239,9 @@ namespace MelonWebApi.Controllers
             };
         }
         /// <summary>Deprecated: use api/visuals/waveform. Kept so existing clients keep working.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track-wave")]
-        public ObjectResult DownloadTrackWaveform(string id, float width)
+        public async Task<ObjectResult> DownloadTrackWaveform(string id, float width)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -268,7 +272,8 @@ namespace MelonWebApi.Controllers
             }
 
             float[] waveform;
-            try { waveform = VisualsController.ComputeWaveform(track.Path, w); }
+            try { waveform = await VisualsController.WaveformCache.GetAsync(track.Path, w, HttpContext.RequestAborted); }
+            catch (OperationCanceledException) { return new ObjectResult("") { StatusCode = 499 }; }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidDataException or FormatException)
             {
                 // Media Foundation can't decode every format; that isn't a server error.
@@ -497,6 +502,7 @@ namespace MelonWebApi.Controllers
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> _inflight = new();
         private static readonly string Dir = Path.Combine(Path.GetTempPath(), "MelonTranscodes");
         private const long MaxBytes = 2L * 1024 * 1024 * 1024;
+        private static readonly SemaphoreSlim _gate = new(Math.Max(2, Environment.ProcessorCount / 2));
 
         public static async Task<string> GetAsync(string id, string sourcePath, int kbps, Nova.Dsp.EqualizerSettings eq, string format, CancellationToken ct)
         {
@@ -512,11 +518,21 @@ namespace MelonWebApi.Controllers
                 _ => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_g.mp3"),
             };
             if (File.Exists(dest)) { try { File.SetLastAccessTimeUtc(dest, DateTime.UtcNow); } catch { } return dest; }
-            var lazy = _inflight.GetOrAdd(dest, d => new Lazy<Task<string>>(() => Task.Run(() => format switch
+            // At most half the cores encode at once: the rest of the server (other people's songs, the API) keeps
+            // answering however many encodes are asked for. Waiting ones queue here without holding a thread.
+            var lazy = _inflight.GetOrAdd(dest, d => new Lazy<Task<string>>(() => Task.Run(async () =>
             {
-                "opus" => EncodeOpus(sourcePath, d, kbps, eq, caf: false),
-                "opus-caf" => EncodeOpus(sourcePath, d, kbps, eq, caf: true),
-                _ => Encode(sourcePath, d, kbps, eq),
+                await _gate.WaitAsync();
+                try
+                {
+                    return format switch
+                    {
+                        "opus" => EncodeOpus(sourcePath, d, kbps, eq, caf: false),
+                        "opus-caf" => EncodeOpus(sourcePath, d, kbps, eq, caf: true),
+                        _ => Encode(sourcePath, d, kbps, eq),
+                    };
+                }
+                finally { _gate.Release(); }
             })));
             try { return await lazy.Value.WaitAsync(ct); }
             finally { if (lazy.Value.IsCompleted) _inflight.TryRemove(dest, out _); }
