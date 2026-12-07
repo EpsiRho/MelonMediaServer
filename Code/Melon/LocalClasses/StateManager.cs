@@ -57,6 +57,7 @@ namespace Melon.LocalClasses
             DisabledPlugins = Storage.LoadConfigFile<List<string>>("DisabledPlugins", null, out _) ?? [];
             ArtworkService.Instance.LoadConfig();
             VisualsService.Instance.LoadConfig();
+            LoudnessService.Instance.LoadConfig();
             Plugins = [];
             PluginsContexts = [];
 
