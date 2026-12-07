@@ -733,7 +733,7 @@ namespace MelonWebApi.Controllers
         }
 
         // Lyrics
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("lyrics")]
         public ObjectResult GetLyrics(string id)
         {

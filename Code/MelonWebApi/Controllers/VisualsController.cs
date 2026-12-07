@@ -43,7 +43,7 @@ namespace MelonWebApi.Controllers
         // ── Settings ─────────────────────────────────────────────────────────
 
         /// <summary>Whether visualizations are on, the default format and the limits for requested formats.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("settings")]
         public IActionResult GetSettings()
         {
@@ -90,7 +90,7 @@ namespace MelonWebApi.Controllers
         /// RMS loudness of <paramref name="width"/> equal slices of the track, normalised to the loudest (0–1), for a
         /// scrubber waveform. (Moved from api/download/track-wave, which still works.)
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("waveform")]
         public async Task<ObjectResult> Waveform(string id, float width)
@@ -195,7 +195,7 @@ namespace MelonWebApi.Controllers
         /// default (GET settings) and out-of-range ones are clamped to the limits. The file's header records the format
         /// actually used. Generated on first request, then served from the cache.
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("fvz")]
         public async Task<IActionResult> Fvz(string id, [FromQuery] VisualFormatRequest format)
@@ -223,13 +223,13 @@ namespace MelonWebApi.Controllers
         }
 
         /// <summary>Beat times with per-beat strength, sharpness and band levels, plus detected kick, snare and hat hits.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("beat-times")]
         public Task<IActionResult> BeatTimes(string id) => Analysis(id, beats: true);
 
         /// <summary>An energy curve plus labelled moments (soft, energetic, peak, build, drop, beatless, silence) and sections.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("moments")]
         public Task<IActionResult> Moments(string id) => Analysis(id, beats: false);
@@ -259,7 +259,7 @@ namespace MelonWebApi.Controllers
         /// Starts preparing data for upcoming tracks (typically the next few in the queue) in the background, in the
         /// format the client will ask for, so it's ready when playback reaches them. Returns 202 with the number queued.
         /// </summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpPost("prefetch")]
         public IActionResult Prefetch([FromBody] VisualPrefetchRequest request)
         {

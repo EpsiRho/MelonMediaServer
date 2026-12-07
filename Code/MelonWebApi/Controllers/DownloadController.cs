@@ -239,7 +239,7 @@ namespace MelonWebApi.Controllers
             };
         }
         /// <summary>Deprecated: use api/visuals/waveform. Kept so existing clients keep working.</summary>
-        [Authorize(Roles = "Admin,User")]
+        [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track-wave")]
         public async Task<ObjectResult> DownloadTrackWaveform(string id, float width)
         {
