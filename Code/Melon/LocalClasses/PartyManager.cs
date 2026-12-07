@@ -148,6 +148,39 @@ public static class PartyManager
         }
     }
 
+    // ---------------------------------------------------------------- broadcast (Wi-Fi discovery)
+
+    /// <summary>Codes devices broadcast on their Wi-Fi (Bonjour), per party: the current one and the one before it. Memory only.</summary>
+    private static readonly Dictionary<string, List<(string Hash, DateTime Expires)>> BroadcastCodes = new();
+    private static readonly Dictionary<string, (string Code, DateTime Expires)> BroadcastCurrent = new();
+    public static readonly TimeSpan BroadcastLifetime = TimeSpan.FromHours(6);
+
+    /// <summary>
+    /// The code a member's device puts in its Wi-Fi broadcast, so people nearby (guests, people from other servers)
+    /// can ask to join. Separate from the host's invite so broadcasting never breaks a shared QR. Every device gets the
+    /// same code while it has over an hour left; the host still approves each join. Only while the party is discoverable.
+    /// </summary>
+    public static (string Code, DateTime ExpiresUtc) BroadcastCode(string id, string userId)
+    {
+        lock (Lock)
+        {
+            var p = Get(id, userId);
+            if (p.Members.FirstOrDefault(m => m.UserId == userId) is not { Guest: false }) throw new PartyException(403, "Guests can't share the party.");
+            if (!p.Discoverable) throw new PartyException(409, "The party isn't shown to people nearby.");
+            if (BroadcastCurrent.TryGetValue(id, out var cur) && cur.Expires > DateTime.UtcNow.AddHours(1)) return cur;
+            var code = new string(Enumerable.Range(0, 10).Select(_ => CodeAlphabet[RandomNumberGenerator.GetInt32(CodeAlphabet.Length)]).ToArray());
+            var expires = DateTime.UtcNow + BroadcastLifetime;
+            BroadcastCurrent[id] = (code, expires);
+            var list = BroadcastCodes.TryGetValue(id, out var l) ? l : BroadcastCodes[id] = new();
+            list.RemoveAll(x => x.Expires < DateTime.UtcNow);
+            list.Add((AuthSessions.Hash(code), expires));
+            if (list.Count > 2) list.RemoveAt(0);
+            return (code, expires);
+        }
+    }
+
+    private static void ForgetBroadcast(string id) { BroadcastCodes.Remove(id); BroadcastCurrent.Remove(id); }
+
     public static void Update(string id, string userId, string? name, PartyPerms? defaults, bool? discoverable = null)
     {
         lock (Lock)
@@ -155,7 +188,7 @@ public static class PartyManager
             var p = HostOnly(id, userId);
             if (name != null) p.Name = Clean(name, p.Name);
             if (defaults != null) p.DefaultPerms = defaults.Copy();
-            if (discoverable != null) p.Discoverable = discoverable.Value;
+            if (discoverable != null) { p.Discoverable = discoverable.Value; if (!p.Discoverable) ForgetBroadcast(id); }
             Save(p);
         }
     }
@@ -217,6 +250,7 @@ public static class PartyManager
         {
             p = HostOnly(id, userId);
             All.Remove(id);
+            ForgetBroadcast(id);
             try { Parties.DeleteOne(x => x._id == id); } catch (Exception) { }
             foreach (var r in Requests.Values.Where(r => r.PartyId == id).ToList()) Requests.Remove(r.Id);
         }
@@ -562,7 +596,9 @@ public static class PartyManager
     {
         if (string.IsNullOrWhiteSpace(code)) return null;
         var hash = AuthSessions.Hash(new string(code.ToUpperInvariant().Where(CodeAlphabet.Contains).ToArray()));
-        return All.Values.FirstOrDefault(p => p.InviteHash == hash && p.InviteExpiresUtc > DateTime.UtcNow);
+        return All.Values.FirstOrDefault(p => p.InviteHash == hash && p.InviteExpiresUtc > DateTime.UtcNow)
+            // A code from a Wi-Fi broadcast: good while the party is still shown to people nearby.
+            ?? All.Values.FirstOrDefault(p => p.Discoverable && BroadcastCodes.TryGetValue(p._id, out var l) && l.Any(x => x.Hash == hash && x.Expires > DateTime.UtcNow));
     }
 
     /// <summary>For the join screen: the party's name and host, from an invite code.</summary>

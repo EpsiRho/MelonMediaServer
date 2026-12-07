@@ -76,6 +76,20 @@ namespace MelonWebApi.Controllers
             return Ok(new { code, link, expiresAt = expires });
         });
 
+        /// <summary>
+        /// The code to broadcast on the Wi-Fi (Bonjour <c>_melonparty._tcp</c>) while the party is shown to people nearby:
+        /// <c>{code, link, expiresAt}</c>. Unlike invite it doesn't replace the host's QR, and any member (not guests) can ask.
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpPost("broadcast-code")]
+        public IActionResult BroadcastCode([FromBody] PartyIdRequest body) => Run(() =>
+        {
+            var (code, expires) = PartyManager.BroadcastCode(body?.Id, UserId);
+            string link = null;
+            try { link = Melon.LocalClasses.Networking.RemoteAccessService.BuildLink("party", code); } catch (Exception) { }
+            return Ok(new { code, link, expiresAt = expires });
+        });
+
         [Authorize(Roles = "Admin,User")]
         [HttpPost("update")]
         public IActionResult Update([FromBody] PartyUpdateRequest body) => Run(() => { PartyManager.Update(body?.Id, UserId, body?.Name, body?.DefaultPerms, body?.Discoverable); return Done(body.Id); });
