@@ -25,39 +25,39 @@
         <h2 id="shuffle-modes">Shuffle Modes</h2>
         <p>Each mode has a name clients send to the server, and a label the Melon apps show for it.</p>
         <ul>
-            <li><strong>Shuffle Tracks</strong> (<code>TrackRandom</code>)<ul>
+            <li><strong>Smart Shuffle</strong> (<code>TrackRandom</code>)<ul>
                     <li>Random order, with songs by the same artist or from the same album spread apart so they
                         rarely play back to back.</li>
                 </ul>
             </li>
-            <li><strong>Full Random Shuffle</strong> (<code>TrackFullRandom</code>)<ul>
+            <li><strong>Full Random</strong> (<code>TrackFullRandom</code>)<ul>
                     <li>Plain random order. Every order is equally likely and nothing gets spread out.</li>
                 </ul>
             </li>
-            <li><strong>Favorites Weighted Shuffle</strong> (<code>TrackFavorites</code>)<ul>
+            <li><strong>Favorites Weighted</strong> (<code>TrackFavorites</code>)<ul>
                     <li>Random order, tilted so songs you rate highly and play often tend to come up sooner.</li>
                     <li>Each song gets a weight from your rating (0-10, counts the most) and how often you play it
                         compared with the rest of the list. A song you skip more than you finish loses most of its
                         boost. An unrated, unplayed song weighs 1; a 10/10 song you play the most weighs 9.</li>
                 </ul>
             </li>
-            <li><strong>Discovery Weighted Shuffle</strong> (<code>TrackDiscovery</code>)<ul>
+            <li><strong>Discovery Weighted</strong> (<code>TrackDiscovery</code>)<ul>
                     <li>Random order, tilted so songs you've never played or rarely play tend to come up sooner.</li>
                     <li>A song you've never played weighs 8 and your most played song in the list weighs 1. Songs you
                         usually skip lose most of their boost.</li>
                 </ul>
             </li>
-            <li><strong>Shuffle Albums In Order</strong> (<code>Album</code>)<ul>
+            <li><strong>Albums In Order</strong> (<code>Album</code>)<ul>
                     <li>Groups songs by album and plays the albums in a random order. Inside each album, songs play
                         in disc and track order.</li>
                 </ul>
             </li>
-            <li><strong>Shuffle with Album Groups</strong> (<code>AlbumRandom</code>)<ul>
+            <li><strong>Album Grouped</strong> (<code>AlbumRandom</code>)<ul>
                     <li>Groups songs by album and plays the albums in a random order, with the songs inside each
                         album shuffled too.</li>
                 </ul>
             </li>
-            <li><strong>Shuffle with Artist Groups</strong> (<code>ArtistRandom</code>)<ul>
+            <li><strong>Artist Grouped</strong> (<code>ArtistRandom</code>)<ul>
                     <li>Groups songs by their main artist and plays the artists in a random order, with each
                         artist's songs shuffled.</li>
                 </ul>
