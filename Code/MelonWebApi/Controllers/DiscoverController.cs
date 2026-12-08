@@ -115,18 +115,17 @@ namespace MelonWebApi.Controllers
 
             finalTracks = finalTracks.Where(x => ids.Contains(x._id) == false).ToList();
 
-            string username = User.Identity.Name;
             if (orderByFavorites)
             {
-                finalTracks = MelonAPI.ShuffleTracks(finalTracks, username, Melon.Types.ShuffleType.ByTrackFavorites, false, enableTrackLinks);
+                finalTracks = MelonAPI.ShuffleTracks(finalTracks, curId, Melon.Types.ShuffleType.ByTrackFavorites, false, enableTrackLinks);
             }
             else if (orderByDiscovery)
             {
-                finalTracks = MelonAPI.ShuffleTracks(finalTracks, username, Melon.Types.ShuffleType.ByTrackDiscovery, false, enableTrackLinks);
+                finalTracks = MelonAPI.ShuffleTracks(finalTracks, curId, Melon.Types.ShuffleType.ByTrackDiscovery, false, enableTrackLinks);
             }
             else
             {
-                finalTracks = MelonAPI.ShuffleTracks(finalTracks, username, Melon.Types.ShuffleType.ByTrack, false, enableTrackLinks);
+                finalTracks = MelonAPI.ShuffleTracks(finalTracks, curId, Melon.Types.ShuffleType.ByTrack, false, enableTrackLinks);
             }
 
             count = count <= finalTracks.Count ? count : finalTracks.Count;

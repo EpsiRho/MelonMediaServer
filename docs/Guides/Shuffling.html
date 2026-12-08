@@ -23,45 +23,53 @@
         <h1 id="shuffling">Shuffling</h1>
         <p>Melon has a few shuffle modes, so there's one for whatever you're in the mood for. Clients pick one by name when they make a queue.</p>
         <h2 id="shuffle-modes">Shuffle Modes</h2>
+        <p>Each mode has a name clients send to the server, and a label the Melon apps show for it.</p>
         <ul>
-            <li>TrackRandom<ul>
-                    <li>Shuffle tracks randomly, using a randomization algorithm designed to make things feel more
-                        random than actual random.</li>
+            <li><strong>Shuffle Tracks</strong> (<code>TrackRandom</code>)<ul>
+                    <li>Random order, with songs by the same artist or from the same album spread apart so they
+                        rarely play back to back.</li>
                 </ul>
             </li>
-            <li>TrackFullRandom<ul>
-                    <li>Shuffles tracks randomly, without using an algorithm. Full chaos.</li>
+            <li><strong>Full Random Shuffle</strong> (<code>TrackFullRandom</code>)<ul>
+                    <li>Plain random order. Every order is equally likely and nothing gets spread out.</li>
                 </ul>
             </li>
-            <li>TrackFavorites<ul>
-                    <li>Shuffles tracks weighted based on characteristics that will make the top of the queue more
-                        likely to be your favorites. </li>
-                    <li>Uses track plays and rating to determine the weight</li>
+            <li><strong>Favorites Weighted Shuffle</strong> (<code>TrackFavorites</code>)<ul>
+                    <li>Random order, tilted so songs you rate highly and play often tend to come up sooner.</li>
+                    <li>Each song gets a weight from your rating (0-10, counts the most) and how often you play it
+                        compared with the rest of the list. A song you skip more than you finish loses most of its
+                        boost. An unrated, unplayed song weighs 1; a 10/10 song you play the most weighs 9.</li>
                 </ul>
             </li>
-            <li>TrackDiscovery<ul>
-                    <li>Shuffles tracks weighted based on characteristics that will make the top of the queue more
-                        likely to be songs you rarely hear or haven&#39;t listened to.</li>
-                    <li>Uses track plays to weigh against songs.</li>
+            <li><strong>Discovery Weighted Shuffle</strong> (<code>TrackDiscovery</code>)<ul>
+                    <li>Random order, tilted so songs you've never played or rarely play tend to come up sooner.</li>
+                    <li>A song you've never played weighs 8 and your most played song in the list weighs 1. Songs you
+                        usually skip lose most of their boost.</li>
                 </ul>
             </li>
-            <li>Album<ul>
-                    <li>Orders tracks by album, for example a playlist with randomly inserted songs from 5 albums will
-                        order them from album 1-5, playing songs in their album order before moving to the next album.
-                    </li>
+            <li><strong>Shuffle Albums In Order</strong> (<code>Album</code>)<ul>
+                    <li>Groups songs by album and plays the albums in a random order. Inside each album, songs play
+                        in disc and track order.</li>
                 </ul>
             </li>
-            <li>AlbumRandom<ul>
-                    <li>Groups tracks by album, then shuffles the album order around. Plays each album&#39;s songs in
-                        album order.</li>
+            <li><strong>Shuffle with Album Groups</strong> (<code>AlbumRandom</code>)<ul>
+                    <li>Groups songs by album and plays the albums in a random order, with the songs inside each
+                        album shuffled too.</li>
                 </ul>
             </li>
-            <li>ArtistRandom<ul>
-                    <li>Groups tracks by artist, then shuffles the artists around and plays them in &quot;artist
-                        order&quot; (by release date)</li>
+            <li><strong>Shuffle with Artist Groups</strong> (<code>ArtistRandom</code>)<ul>
+                    <li>Groups songs by their main artist and plays the artists in a random order, with each
+                        artist's songs shuffled.</li>
                 </ul>
             </li>
         </ul>
+        <h2 id="weighted-shuffle">How the weighted modes pick an order</h2>
+        <p>The two weighted modes are still a shuffle: any song can land anywhere, and you get a new order every time.
+            The weight only changes the odds. Each song draws a random number and raises it to the power
+            <code>1 / weight</code>, then the queue is sorted by that number, highest first. Heavier songs tend to draw
+            higher numbers, so they tend to come earlier. For any two songs, the chance the first one plays before the
+            second is <code>weight1 / (weight1 + weight2)</code>: a song weighing 8 beats a song weighing 1 about 8
+            times out of 9.</p>
         <h2 id="track-links">Track Links</h2>
         <p>You can enable or disable the use of Track Links in shuffling. Track Links are a property on Tracks called
             <code>NextTrack</code>. This property can hold the id of another track, linking them together. When two
