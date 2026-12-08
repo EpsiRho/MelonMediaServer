@@ -16,7 +16,7 @@ internal static class ArtTags
     /// <param name="variant">"" for the picture as stored, "a" for an animation sent whole, "s" for its still first frame.</param>
     public static EntityTagHeaderValue For(byte[] source, int size, string variant = "")
     {
-        var hash = Convert.ToHexString(SHA1.HashData(source))[..20].ToLowerInvariant();
+        var hash = ArtHash.Hex(source)[..20].ToLowerInvariant();
         var bucket = size <= 0 || variant == "a" ? 0 : Buckets.FirstOrDefault(b => b >= size, ArtResizer.MaxSize);
         return new EntityTagHeaderValue($"\"{hash}-{bucket}{variant}\"");
     }

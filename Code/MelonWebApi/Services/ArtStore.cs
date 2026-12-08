@@ -80,7 +80,7 @@ internal static class ArtStore
         TryParse(kind, out var k) ? k : throw new ArtException(400, "Unknown artwork kind. Use track-art, album-art, artist-pfp, artist-banner, artist-logo or artist-landscape.");
 
     /// <summary>A short, stable fingerprint of a picture's bytes.</summary>
-    public static string Hash(byte[] bytes) => Convert.ToHexString(SHA1.HashData(bytes))[..16].ToLowerInvariant();
+    public static string Hash(byte[] bytes) => ArtHash.Hex(bytes)[..16].ToLowerInvariant();
 
     public static string MimeFor(string fileName)
     {
@@ -123,7 +123,7 @@ internal static class ArtStore
 
     private static Picture? ReadUploaded(ArtKind kind, string name)
     {
-        try { return new Picture(File.ReadAllBytes(FilePath(kind, name)), MimeFor(name)); }
+        try { return new Picture(ArtFacts.ReadFile(FilePath(kind, name)), MimeFor(name)); }
         catch (Exception) { return null; }
     }
 
@@ -138,14 +138,17 @@ internal static class ArtStore
 
     private static Picture? ReadFile(string path)
     {
-        try { return new Picture(File.ReadAllBytes(path), MimeFor(path)); }
+        try { return new Picture(ArtFacts.ReadFile(path), MimeFor(path)); }
         catch (Exception) { return null; }
     }
+
+    private static string FetchedPath(Album album) =>
+        SafePath.Combine(Path.Combine(StateManager.melonPath, "AlbumArts"), album.FetchedArtPath);
 
     private static Picture? Fetched(Album album)
     {
         if (string.IsNullOrEmpty(album.FetchedArtPath)) return null;
-        try { return new Picture(File.ReadAllBytes(SafePath.Combine(Path.Combine(StateManager.melonPath, "AlbumArts"), album.FetchedArtPath)), MimeFor(album.FetchedArtPath)); }
+        try { return new Picture(ArtFacts.ReadFile(FetchedPath(album)), MimeFor(album.FetchedArtPath)); }
         catch (Exception) { return null; }
     }
 
@@ -275,6 +278,47 @@ internal static class ArtStore
         return fetched == null ? null : (fetched, "fetched");
     }
 
+    /// <summary>The key of the picture <see cref="Default"/> would send, from <see cref="ArtFacts"/> (no picture is read twice).</summary>
+    private static string? DefaultKey(ArtKind kind, string id, List<Track>? albumTracks = null)
+    {
+        if (kind == ArtKind.Track)
+        {
+            var track = FindTrack(id);
+            if (track == null) return null;
+            var pics = ArtFacts.OfEmbedded(track.Path);
+            if (pics.Count == 0) return null;
+            int pick = track.TrackArtDefault >= 0 && track.TrackArtDefault < pics.Count ? track.TrackArtDefault : 0;
+            return $"emb:{pics[pick].Key16}";
+        }
+
+        var up = Uploaded(kind, id);
+        if (up == null) return null;
+        var (paths, selected) = up.Value;
+        if (paths.Count > 0)
+        {
+            int pick = selected >= 0 && selected < paths.Count ? selected : 0;
+            if (File.Exists(FilePath(kind, paths[pick]))) return $"up:{paths[pick]}";
+            if (kind != ArtKind.Album) return null;
+        }
+        if (kind != ArtKind.Album) return null;
+
+        var album = FindAlbum(id)!;
+        var tracks = albumTracks ?? AlbumTracks(id);
+        foreach (var t in tracks)
+        {
+            var pics = ArtFacts.OfEmbedded(t.Path);
+            if (pics.Count == 0) continue;
+            int pick = t.TrackArtDefault >= 0 && t.TrackArtDefault < pics.Count ? t.TrackArtDefault : 0;
+            return $"emb:{pics[pick].Key16}";
+        }
+        foreach (var cover in FolderCovers(tracks))
+        {
+            var facts = ArtFacts.OfFile(cover, MimeFor(cover));
+            if (facts != null) return $"folder:{facts.Key16}";
+        }
+        return !string.IsNullOrEmpty(album.FetchedArtPath) && File.Exists(FetchedPath(album)) ? "fetched" : null;
+    }
+
     /// <summary>
     /// The picture a download should send: the one <paramref name="key"/> names, else the one at
     /// <paramref name="index"/>, else (index -1) the user's own pick, else the default. Null when there's none.
@@ -299,30 +343,25 @@ internal static class ArtStore
 
     // ------------------------------------------------------------------ listing
 
-    private static (int? W, int? H) SizeOf(byte[] bytes)
-    {
-        var s = ArtImages.Size(bytes);
-        return s == null ? (null, null) : (s.Value.Width, s.Value.Height);
-    }
+    private static ArtItem Item(string key, string source, ArtFacts f, int? index = null, string? trackId = null, bool canDelete = false) =>
+        new() { Key = key, Source = source, Index = index, TrackId = trackId, Mime = f.Mime, Width = f.Width, Height = f.Height,
+            Bytes = f.Bytes, CanDelete = canDelete, Animated = f.Frames > 1, Frames = f.Frames > 1 ? f.Frames : null };
 
-    private static ArtItem Item(string key, string source, byte[] bytes, string mime, int? index = null, string? trackId = null, bool canDelete = false)
-    {
-        var (w, h) = SizeOf(bytes);
-        int frames = AnimatedArt.Frames(bytes);
-        return new ArtItem { Key = key, Source = source, Index = index, TrackId = trackId, Mime = AnimatedArt.MimeOf(bytes) ?? mime, Width = w, Height = h,
-            Bytes = bytes.LongLength, CanDelete = canDelete, Animated = frames > 1, Frames = frames > 1 ? frames : null };
-    }
-
-    /// <summary>Every picture the item could show. Albums list uploaded art, then pictures in their files, folder covers and a fetched cover.</summary>
+    /// <summary>
+    /// Every picture the item could show. Albums list uploaded art, then pictures in their files, folder covers and a
+    /// fetched cover. Built from <see cref="ArtFacts"/>, so after the first look it reads no picture or audio file
+    /// that hasn't changed (animated covers can be tens of megabytes, and an album can have dozens of songs).
+    /// </summary>
     public static ArtListing List(ArtKind kind, string id, string? userId)
     {
         var listing = new ArtListing { Kind = Name(kind), Id = id };
+        List<Track>? tracks = null;
         if (kind == ArtKind.Track)
         {
             var track = FindTrack(id) ?? throw new ArtException(404, "Track not found");
-            var pics = Embedded(track);
+            var pics = ArtFacts.OfEmbedded(track.Path);
             for (int i = 0; i < pics.Count; i++)
-                listing.Items.Add(Item($"emb:{Hash(pics[i].PictureData)}", "embedded", pics[i].PictureData, PictureMime(pics[i]), i, track._id, canDelete: true));
+                listing.Items.Add(Item($"emb:{pics[i].Key16}", "embedded", pics[i], i, track._id, canDelete: true));
         }
         else
         {
@@ -330,42 +369,45 @@ internal static class ArtStore
             for (int i = 0; i < up.Paths.Count; i++)
             {
                 var name = up.Paths[i];
-                var pic = ReadUploaded(kind, name);
-                listing.Items.Add(pic == null
+                var facts = ArtFacts.OfFile(FilePath(kind, name), MimeFor(name));
+                listing.Items.Add(facts == null
                     ? new ArtItem { Key = $"up:{name}", Source = "uploaded", Index = i, Mime = MimeFor(name), CanDelete = true }
-                    : Item($"up:{name}", "uploaded", pic.Bytes, pic.Mime, i, canDelete: true));
+                    : Item($"up:{name}", "uploaded", facts, i, canDelete: true));
             }
             if (kind == ArtKind.Album)
             {
                 var album = FindAlbum(id)!;
-                var tracks = AlbumTracks(id);
+                tracks = AlbumTracks(id);
                 // Pictures already copied into the uploaded art (made default) show once, as uploaded.
                 var seen = new HashSet<string>(up.Paths.Select(n => Path.GetFileNameWithoutExtension(n)).Where(n => n.StartsWith(id + "-"))
                     .SelectMany(n => new[] { $"emb:{n[(id.Length + 1)..]}", $"folder:{n[(id.Length + 1)..]}" }));
                 int found = 0;
                 foreach (var t in tracks)
                 {
-                    foreach (var p in Embedded(t))
+                    foreach (var p in ArtFacts.OfEmbedded(t.Path))
                     {
-                        var key = $"emb:{Hash(p.PictureData)}";
-                        if (seen.Add(key)) { listing.Items.Add(Item(key, "embedded", p.PictureData, PictureMime(p), trackId: t._id)); found++; }
+                        var key = $"emb:{p.Key16}";
+                        if (seen.Add(key)) { listing.Items.Add(Item(key, "embedded", p, trackId: t._id)); found++; }
                         if (found >= 24) break;
                     }
                     if (found >= 24) break;
                 }
                 foreach (var cover in FolderCovers(tracks))
                 {
-                    var pic = ReadFile(cover);
-                    if (pic == null) continue;
-                    var key = $"folder:{Hash(pic.Bytes)}";
-                    if (seen.Add(key)) listing.Items.Add(Item(key, "folder", pic.Bytes, pic.Mime));
+                    var facts = ArtFacts.OfFile(cover, MimeFor(cover));
+                    if (facts == null) continue;
+                    var key = $"folder:{facts.Key16}";
+                    if (seen.Add(key)) listing.Items.Add(Item(key, "folder", facts));
                 }
-                var fetched = Fetched(album);
-                if (fetched != null) listing.Items.Add(Item("fetched", "fetched", fetched.Bytes, fetched.Mime));
+                if (!string.IsNullOrEmpty(album.FetchedArtPath))
+                {
+                    var fetched = ArtFacts.OfFile(FetchedPath(album), MimeFor(album.FetchedArtPath));
+                    if (fetched != null) listing.Items.Add(Item("fetched", "fetched", fetched));
+                }
             }
         }
 
-        listing.DefaultKey = Default(kind, id)?.Key;
+        listing.DefaultKey = DefaultKey(kind, id, tracks);
         var pick = UserPick(userId, kind, id);
         if (pick != null && listing.Items.Any(i => i.Key == pick)) listing.UserKey = pick;
         else if (pick != null && pick.Contains(':'))
