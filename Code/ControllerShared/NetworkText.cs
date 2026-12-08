@@ -46,7 +46,7 @@ internal static class NetworkText
     public static string State(RemoteAccessStatus s) => s.State switch
     {
         "Working" => "On · working",
-        "Waiting" => "On · waiting for a first outside connection",
+        "Waiting" => "On",
         "Problem" => "On · needs attention",
         "Starting" => "Starting…",
         "Custom" => "Custom setup",
