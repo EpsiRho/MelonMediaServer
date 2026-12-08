@@ -1201,6 +1201,7 @@ namespace MelonWebApi.Controllers
                     break;
                 case "Album":
                     tracks = MelonAPI.ShuffleTracks(tracks, curId, Melon.Types.ShuffleType.ByAlbum, false, enableTrackLinks);
+                    tracks = MelonAPI.KeepAlbumGoing(tracks, currentTrack);
                     break;
                 case "AlbumRandom":
                     tracks = MelonAPI.ShuffleTracks(tracks, curId, Melon.Types.ShuffleType.ByAlbum, true, enableTrackLinks);

@@ -234,6 +234,22 @@ namespace Melon.LocalClasses
             return null;
         }
 
+        /// <summary>
+        /// Reshuffling a playing queue with Albums In Order: the playing song stays first, so without this its album
+        /// was split, with the songs before it landing later as if shuffled (play track 5, pick the mode, and the queue
+        /// went 5, 1, 2, 3, 4, 6...). Now the rest of that album follows the playing song, then the other albums, and the
+        /// album's earlier songs go last. <paramref name="ordered"/> is the shuffled list without the playing song.
+        /// </summary>
+        public static List<Track> KeepAlbumGoing(List<Track> ordered, Track current)
+        {
+            var albumId = current?.Album?._id;
+            if (string.IsNullOrEmpty(albumId)) return ordered;
+            bool After(Track t) => t.Disc > current.Disc || (t.Disc == current.Disc && t.Position > current.Position);
+            var sameAlbum = ordered.Where(t => t.Album?._id == albumId).OrderBy(t => t.Disc).ThenBy(t => t.Position).ToList();
+            var others = ordered.Where(t => t.Album?._id != albumId);
+            return sameAlbum.Where(After).Concat(others).Concat(sameAlbum.Where(t => !After(t))).ToList();
+        }
+
         private static long StatFor(List<UserStat> stats, string userId) =>
             stats?.FirstOrDefault(x => x.UserId == userId)?.Value ?? 0;
 
