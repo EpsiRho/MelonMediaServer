@@ -18,6 +18,8 @@ public static class RemoteAccessService
     private static readonly SemaphoreSlim CycleLock = new(1, 1);
     private static TaskCompletionSource kick = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static RemoteAccessStatus status = Off("Off");
+    /// <summary>A check has finished (or failed) since Melon started; until then <see cref="Status"/> comes from the settings.</summary>
+    private static bool checkedOnce;
     private static IPAddress? publicV4, publicV6;
     private static (int Internal, int External)? mapped;
     private static string? pkarrPublished;
@@ -40,6 +42,9 @@ public static class RemoteAccessService
         {
             lock (Gate)
             {
+                // The first check (STUN, the router, Pkarr) can take a while after Melon starts. Until it's done, say what
+                // the settings say instead of "Off": apps that connect in that window would show Remote Access as off.
+                if (!checkedOnce) return Pending() with { LastOutsideUtc = lastOutsideUtc };
                 if (status.State == "Waiting" && lastOutsideUtc != null) return status with { State = "Working", Detail = status.Detail?.StartsWith("To check it works") == true ? null : status.Detail, LastOutsideUtc = lastOutsideUtc };
                 return status with { LastOutsideUtc = lastOutsideUtc };
             }
@@ -92,7 +97,14 @@ public static class RemoteAccessService
                 lock (Gate) { if (kick.Task.IsCompleted) kick = new(TaskCreationOptions.RunContinuationsAsynchronously); wake = kick.Task; }
                 try { await Cycle(stopping); }
                 catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
-                catch (Exception ex) { Log.Warning(ex, "Remote Access check failed."); }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Remote Access check failed.");
+                    // Keep the last result if there is one; otherwise show it's on but the check failed, not "Off".
+                    bool first; lock (Gate) first = !checkedOnce;
+                    if (first && Pending() is { Enabled: true, State: "Starting" } p)
+                        Set(p with { State = "Problem", Detail = "Melon couldn't finish checking Remote Access: " + ex.Message });
+                }
                 // Task.Delay throws when stopping; WhenAny doesn't, so check the token after it.
                 await Task.WhenAny(wake, Task.Delay(TimeSpan.FromMinutes(10), stopping));
             }
@@ -208,7 +220,15 @@ public static class RemoteAccessService
         finally { CycleLock.Release(); }
     }
 
-    private static RemoteAccessStatus Set(RemoteAccessStatus value) { lock (Gate) status = value; return Status; }
+    private static RemoteAccessStatus Set(RemoteAccessStatus value) { lock (Gate) { status = value; checkedOnce = true; } return Status; }
+
+    /// <summary>Remote Access as set, before a check has said how it's going.</summary>
+    private static RemoteAccessStatus Pending()
+    {
+        var ra = S.RemoteAccess;
+        if (!Automatic) return new(true, "Custom", false, false, false, null, 0, "Custom", "Melon uses the listening address and certificate you set up by hand.");
+        return ra.Enabled ? new(true, ra.Method, false, ra.UseIPv6, ra.PublishPkarr, null, ra.ExternalPort, "Starting", null) : Off("Off");
+    }
 
     /// <summary>Takes down what Remote Access set up: the router port, and the Pkarr record (replaced with one that lists no addresses).</summary>
     public static async Task Release(RemoteAccessSettings ra, CancellationToken token)
