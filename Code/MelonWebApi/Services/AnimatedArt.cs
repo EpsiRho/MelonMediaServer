@@ -45,7 +45,7 @@ internal static class AnimatedArt
         // A WebP without the extended header's animation bit is a still picture: no need to open it.
         if (mime == "image/webp" && !(bytes.Length >= 21 && bytes[12] == (byte)'V' && bytes[13] == (byte)'P' && bytes[14] == (byte)'8'
                                       && bytes[15] == (byte)'X' && (bytes[20] & 0x02) != 0)) return false;
-        var hash = Convert.ToHexString(SHA1.HashData(bytes))[..20];
+        var hash = ArtHash.Hex(bytes)[..20];
         return known.GetOrAdd(hash, _ =>
         {
             try

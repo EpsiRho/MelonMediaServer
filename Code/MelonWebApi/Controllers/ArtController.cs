@@ -49,9 +49,13 @@ namespace MelonWebApi.Controllers
         /// <response code="404">The item wasn't found.</response>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("list")]
-        public Task<IActionResult> List(string kind, string id) =>
-            Run("api/art/list", new() { { "kind", kind }, { "id", id } }, () =>
-                Task.FromResult<IActionResult>(Ok(ArtStore.List(ArtStore.Parse(kind), id, UserId))));
+        public Task<IActionResult> List(string kind, string id)
+        {
+            var userId = UserId;
+            return Run("api/art/list", new() { { "kind", kind }, { "id", id } }, () =>
+                // Off the request thread: the first look at an album opens each of its songs' files.
+                Task.Run<IActionResult>(() => Ok(ArtStore.List(ArtStore.Parse(kind), id, userId))));
+        }
 
         /// <summary>Every picture the caller picked for themselves, across all items.</summary>
         /// <remarks>
