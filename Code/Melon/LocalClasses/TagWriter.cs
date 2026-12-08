@@ -93,6 +93,10 @@ namespace Melon.LocalClasses
                     var file = new ATL.Track(track.Path);
                     Apply(file, track, track.Album?._id != null && albumById.TryGetValue(track.Album._id, out var a) ? a : null);
                     if (!file.Save()) throw new IOException("The file couldn't be saved (read-only, in use, or an unsupported format).");
+                    // ATL can leave a FLAC's tag block with a comment count lower than the comments it wrote (seen with two
+                    // multi-value fields), which Windows' decoder rejects. Put the right count back.
+                    if (AudioFiles.RepairTagCountInPlace(track.Path))
+                        Serilog.Log.Information("Tag writer: fixed the tag count in {Path}", track.Path);
                     // The database already matches the file, so the next quick scan doesn't need to read it again.
                     tracks.UpdateOne(t => t._id == track._id, Builders<Track>.Update.Set(t => t.LastModified, File.GetLastWriteTimeUtc(track.Path)));
                     Jobs.DeleteOne(j => j._id == job._id && j.QueuedUtc == job.QueuedUtc);

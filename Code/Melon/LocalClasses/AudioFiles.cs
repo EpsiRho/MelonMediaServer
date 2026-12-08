@@ -64,8 +64,14 @@ public static class AudioFiles
     }
 
     /// <summary>
-    /// For a FLAC whose audio starts too far in, the metadata to put in front of the audio instead (STREAMINFO, SEEKTABLE,
-    /// tags and cue sheet; never pictures or padding). Null when the file isn't such a FLAC.
+    /// For a FLAC Media Foundation won't open, the metadata to put in front of the audio instead (STREAMINFO, SEEKTABLE,
+    /// tags and cue sheet; never pictures or padding). Null when the file isn't such a FLAC. Two cases:
+    /// <list type="bullet">
+    /// <item>The audio starts too far in (see <see cref="MediaFoundationLimit"/>).</item>
+    /// <item>The tag block's comment count doesn't match the comments it holds. Media Foundation rejects those with
+    /// 0xC00D36C4 while ffmpeg plays them. ATL (the tag writer) has left files like that: two multi-value fields
+    /// written, count two short. The tags go out with the count corrected.</item>
+    /// </list>
     /// </summary>
     private static byte[]? FlacHeaderFor(string path, out long audioOffset)
     {
@@ -84,6 +90,7 @@ public static class AudioFiles
             if (fs.Read(magic, 0, 4) < 4 || magic[0] != 'f' || magic[1] != 'L' || magic[2] != 'a' || magic[3] != 'C') return null;
 
             var keep = new List<(int Type, byte[] Body)>();
+            bool badTags = false;
             long pos = start + 4;
             var bh = new byte[4];
             while (true)
@@ -97,13 +104,14 @@ public static class AudioFiles
                 {
                     var body = new byte[len];
                     fs.ReadExactly(body);
+                    if (type == 4 && RepairComments(body) is { } repaired) { body = repaired; badTags = true; }
                     keep.Add((type, body));
                 }
                 pos += 4 + len;
                 if (last) break;
                 if (pos >= fs.Length) return null;
             }
-            if (pos <= MediaFoundationLimit) return null;
+            if (pos <= MediaFoundationLimit && !badTags) return null;
             if (keep.Count == 0 || keep[0].Type != 0) return null; // STREAMINFO must come first
             audioOffset = pos;
 
@@ -120,6 +128,81 @@ public static class AudioFiles
         }
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>
+    /// Checks a VORBIS_COMMENT block body (vendor string, comment count, then length-prefixed comments, little-endian).
+    /// Null when it's well formed. When the count is wrong, a copy that holds every whole comment with the right count;
+    /// bytes after the last whole comment are dropped. Null too when the block is too broken to tell (no vendor string).
+    /// </summary>
+    internal static byte[]? RepairComments(byte[] body)
+    {
+        if (body.Length < 8) return null;
+        long vendor = BitConverter.ToUInt32(body, 0);
+        if (4 + vendor + 4 > body.Length) return null;
+        int countAt = 4 + (int)vendor;
+        uint declared = BitConverter.ToUInt32(body, countAt);
+        int p = countAt + 4;
+        uint found = 0;
+        while (p + 4 <= body.Length)
+        {
+            long len = BitConverter.ToUInt32(body, p);
+            if (p + 4 + len > body.Length) break;
+            p += 4 + (int)len;
+            found++;
+        }
+        if (found == declared && p == body.Length) return null;
+        var fixedBody = body[..p];
+        BitConverter.GetBytes(found).CopyTo(fixedBody, countAt);
+        return fixedBody;
+    }
+
+    /// <summary>
+    /// Fixes a FLAC's tag block in place when its comment count is wrong (see <see cref="RepairComments"/>): only the
+    /// 4-byte count changes, so nothing moves. Leaves the file alone when the block has stray bytes after the last
+    /// comment, which can't be fixed without rewriting the file. True when it changed the file.
+    /// </summary>
+    public static bool RepairTagCountInPlace(string path)
+    {
+        if (!path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 4096);
+            var head = new byte[10];
+            if (fs.Read(head, 0, 10) < 10) return false;
+            long start = 0;
+            if (head[0] == 'I' && head[1] == 'D' && head[2] == '3')
+                start = 10 + ((head[6] & 0x7f) << 21 | (head[7] & 0x7f) << 14 | (head[8] & 0x7f) << 7 | (head[9] & 0x7f));
+            fs.Position = start;
+            var magic = new byte[4];
+            if (fs.Read(magic, 0, 4) < 4 || magic[0] != 'f' || magic[1] != 'L' || magic[2] != 'a' || magic[3] != 'C') return false;
+            long pos = start + 4;
+            var bh = new byte[4];
+            while (pos + 4 <= fs.Length)
+            {
+                fs.Position = pos;
+                fs.ReadExactly(bh);
+                int type = bh[0] & 0x7f;
+                int len = bh[1] << 16 | bh[2] << 8 | bh[3];
+                if (type == 4)
+                {
+                    if (len > 16 * 1024 * 1024) return false;
+                    var body = new byte[len];
+                    fs.ReadExactly(body);
+                    var fixedBody = RepairComments(body);
+                    if (fixedBody == null || fixedBody.Length != body.Length) return false;
+                    int countAt = 4 + (int)BitConverter.ToUInt32(body, 0);
+                    fs.Position = pos + 4 + countAt;
+                    fs.Write(fixedBody, countAt, 4);
+                    return true;
+                }
+                if ((bh[0] & 0x80) != 0) return false;
+                pos += 4 + len;
+            }
+            return false;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>A rebuilt FLAC header followed by the original file from its first audio frame.</summary>
