@@ -138,7 +138,7 @@ namespace Melon.LocalClasses
                         }
                         else
                         {
-                            tks = tks.OrderBy(x => x.Position + x.Disc).ToList();
+                            tks = tks.OrderBy(x => x.Disc).ThenBy(x => x.Position).ToList();
                         }
                         newTracks.AddRange(tks);
                     }
@@ -226,94 +226,84 @@ namespace Melon.LocalClasses
 
                     return nTracks;
                 case ShuffleType.ByTrackFavorites:
-                    var mongoClient = StateManager.DbClient;
-                    var mongoDatabase = mongoClient.GetDatabase("Melon");
-                    var TracksCollection = mongoDatabase.GetCollection<Artist>("Tracks");
-
-                    Random rand = new Random();
-
-                    // Sort with a bias towards PlayCount and Rating
-                    var fullTracks = tracks.OrderByDescending(x => x.PlayCounts.Where(x=>x.UserId == UserId).Select(x=>x.Value).FirstOrDefault() + 
-                                                                   x.Ratings.Where(x => x.UserId == UserId).Select(x => x.Value).FirstOrDefault() - 
-                                                                   x.SkipCounts.Where(x => x.UserId == UserId).Select(x => x.Value).FirstOrDefault() + 
-                                                                   rand.NextDouble()).ToList();
-
-                    List<Track> finalTracks = new List<Track>(fullTracks);
-
-                    if (!enableTrackLinks)
-                    {
-                        return finalTracks;
-                    }
-
-                    // Find track links and connect them
-                    for (int i = 0; i < finalTracks.Count() - 1; i++)
-                    {
-                        if (finalTracks[i].nextTrack != "")
-                        {
-                            for (int j = 0; j < finalTracks.Count(); j++)
-                            {
-                                if (finalTracks[j]._id == finalTracks[i].nextTrack)
-                                {
-                                    var temp = finalTracks[i + 1];
-                                    finalTracks[i + 1] = finalTracks[j];
-                                    finalTracks[j] = temp;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    return finalTracks;
                 case ShuffleType.ByTrackDiscovery:
-                    var mc = StateManager.DbClient;
-                    var md = mc.GetDatabase("Melon");
-                    var TCollection = md.GetCollection<Track>("Tracks");
-
-                    List<Track> fTracks = new List<Track>();
-                    foreach (var track in tracks)
-                    {
-                        var trackFilter = Builders<Track>.Filter.Eq(x=>x._id, track._id);
-                        var t = TCollection.Find(trackFilter).FirstOrDefault();
-                        fTracks.Add(t);
-                    }
-
-                    Random r = new Random();
-
-                    // Sort with a bias against PlayCount
-                    fTracks = fTracks.OrderBy(x => x.PlayCounts.Where(x => x.UserId == UserId).Select(x => x.Value).FirstOrDefault() +
-                                                   x.Ratings.Where(x => x.UserId == UserId).Select(x => x.Value).FirstOrDefault() -
-                                                   x.SkipCounts.Where(x => x.UserId == UserId).Select(x => x.Value).FirstOrDefault() +
-                                                   r.NextDouble()).ToList();
-
-                    List<Track> outTracks = new List<Track>(fTracks);
-
-                    if (!enableTrackLinks)
-                    {
-                        return outTracks;
-                    }
-
-                    // Find track links and connect them
-                    for (int i = 0; i < outTracks.Count() - 1; i++)
-                    {
-                        if (outTracks[i].nextTrack != "")
-                        {
-                            for (int j = 0; j < outTracks.Count(); j++)
-                            {
-                                if (outTracks[j]._id == outTracks[i].nextTrack)
-                                {
-                                    var temp = outTracks[i + 1];
-                                    outTracks[i + 1] = outTracks[j];
-                                    outTracks[j] = temp;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    return outTracks;
+                    var weighted = WeightedShuffle(tracks, UserId, type == ShuffleType.ByTrackFavorites, rng);
+                    return enableTrackLinks ? LinkTracks(weighted) : weighted;
             }
 
             return null;
+        }
+
+        private static long StatFor(List<UserStat> stats, string userId) =>
+            stats?.FirstOrDefault(x => x.UserId == userId)?.Value ?? 0;
+
+        /// <summary>
+        /// How much more likely a track is to land near the top of a weighted shuffle. Every track gets at least 1,
+        /// so nothing is left out or pinned to the bottom; the order stays random, just tilted.
+        ///
+        /// Favorites: rating (0-10) counts the most, then how often you play it compared with the rest of the list.
+        /// Discovery: songs you've never played get the biggest boost, fading as plays go up.
+        /// Both: songs you skip more than you finish are pulled back toward 1.
+        /// Plays are compared on a log scale, so one song with 400 plays doesn't flatten everything else.
+        /// </summary>
+        public static double ShuffleWeight(long plays, long skips, long rating, double maxLogPlays, bool favorites)
+        {
+            plays = Math.Max(0, plays);
+            skips = Math.Max(0, skips);
+            double playShare = maxLogPlays > 0 ? Math.Log(1 + plays) / maxLogPlays : 0; // 0 = never played, 1 = most played in this list
+            double skipShare = plays + skips > 0 ? (double)skips / (plays + skips) : 0;   // 0 = never skipped, 1 = always skipped
+
+            double boost;
+            if (favorites)
+            {
+                double ratingShare = Math.Clamp(rating, 0, 10) / 10.0;
+                boost = 5 * ratingShare + 3 * playShare;   // up to +8: a 10/10 song you play the most weighs 9
+            }
+            else
+            {
+                boost = 7 * (1 - playShare);               // never played weighs 8, your most played song weighs 1
+            }
+            boost *= 1 - 0.75 * skipShare;
+            return 1 + boost;
+        }
+
+        /// <summary>
+        /// Weighted random order (Efraimidis-Spirakis): each track draws a random key, random^(1/weight), and the list is
+        /// sorted by that key, highest first. A heavier track tends to draw a higher key, so it tends to come earlier,
+        /// but any track can still land anywhere. For two tracks, the chance the first comes before the second is
+        /// weight1 / (weight1 + weight2). Keys are kept as log(random) / weight, the same order without underflow.
+        /// </summary>
+        public static List<Track> WeightedShuffle(List<Track> tracks, string userId, bool favorites, Random rng)
+        {
+            double maxLogPlays = 0;
+            foreach (var t in tracks)
+            {
+                maxLogPlays = Math.Max(maxLogPlays, Math.Log(1 + Math.Max(0, StatFor(t.PlayCounts, userId))));
+            }
+
+            return tracks
+                .Select(t =>
+                {
+                    double w = ShuffleWeight(StatFor(t.PlayCounts, userId), StatFor(t.SkipCounts, userId), StatFor(t.Ratings, userId), maxLogPlays, favorites);
+                    double u = 1.0 - rng.NextDouble(); // (0, 1], so Log never sees 0
+                    return (Track: t, Key: Math.Log(u) / w);
+                })
+                .OrderByDescending(x => x.Key)
+                .Select(x => x.Track)
+                .ToList();
+        }
+
+        /// <summary>Moves each track's linked next track (nextTrack) right after it.</summary>
+        private static List<Track> LinkTracks(List<Track> list)
+        {
+            for (int i = 0; i < list.Count - 1; i++)
+            {
+                if (string.IsNullOrEmpty(list[i].nextTrack)) continue;
+                int j = list.FindIndex(x => x._id == list[i].nextTrack);
+                if (j < 0) continue;
+                (list[i + 1], list[j]) = (list[j], list[i + 1]);
+            }
+            return list;
         }
         /// <summary>
         /// Splits a "Property;Type;Value" filter. The value is everything after the second ';', so values may contain
