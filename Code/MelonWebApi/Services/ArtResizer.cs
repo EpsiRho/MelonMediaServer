@@ -29,7 +29,7 @@ internal static class ArtResizer
         if (source.Length == 0 || (size <= 0 && !still)) return (source, mime);
         // Snap up to a few fixed sizes so callers can't force a fresh decode + encode with every distinct number.
         size = size <= 0 ? 0 : Buckets.FirstOrDefault(b => b >= size, MaxSize);
-        var hash = Convert.ToHexString(SHA1.HashData(source))[..20];
+        var hash = ArtHash.Hex(source)[..20];
         var key = still ? $"{hash}_{size}_still" : $"{hash}_{size}";
         foreach (var ext in new[] { "jpg", "png" })
         {
