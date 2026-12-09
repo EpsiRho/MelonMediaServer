@@ -11,6 +11,15 @@ Watermelon can control playback and shuffle on another Melon device, but Loop (r
 - Watermelon and Galia apply incoming commands to their own local player, not to a party or another cast target. A receiver sends fresh state after applying a command or when its user changes Loop locally. The controller displays the receiver's latest confirmed mode and falls back to its own unchanged mode when casting ends.
 - Start with updating Melon's shared protocol contract, then ship receiver and controller support. Keep repeat out of the persistent server queue and leave the Listening Party API alone.
 
+## Watermelon readiness contract
+
+Watermelon is prepared to opt in only after the existing state-external feature lookup returns the repeat capability and a watched DEVICE STATE frame contains verified repeat state. For the implementing server and receivers:
+
+- Feature name: repeat.
+- Optional watched state fields: Device (the exact registered receiver name, stamped by the server for the watched target) and Repeat (off, all, or one). Omit these on older peers. The controller ignores repeat state for other devices.
+- Planned command: POST /api/stream/repeat-external with deviceName and mode query values. The server must not enable this capability until the target supports the command and can broadcast effective state.
+- The response accepts or rejects the request; only a state broadcast changes the displayed mode. Older servers and receivers remain usable with Loop disabled while casting.
+
 ## Acceptance checks
 
 - Cast from Watermelon to Galia; set Off, All, and One while playing or paused. The receiver loops as selected and its reported mode matches the UI.
