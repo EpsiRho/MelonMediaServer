@@ -145,7 +145,7 @@
         </code></pre>
         <hr>
         <h3 id="download-track-with-transcoding">Download Track with Transcoding</h3>
-        <p>Downloads a track re-encoded as MP3 or Opus at a chosen bitrate. Each encode is cached, so asking again (or a
+        <p>Downloads a track re-encoded as MP3, Opus or effect WAV at a chosen bitrate. Each encode is cached, so asking again (or a
             player sending several Range requests) doesn't encode twice. Ogg Vorbis and Opus sources, and every source on
             Linux and macOS, are decoded with FFmpeg; without it those answer <code>501</code>.</p>
         <p><strong>Details</strong>:</p>
@@ -158,6 +158,14 @@
         <ul>
             <li><strong>id</strong> (string, required): The unique identifier of the track to be transcoded and
                 downloaded.</li>
+            <li><strong>effect</strong> (optional, requires <code>effect-transcode</code> in search/features):
+                <code>nightcore</code> speeds up and raises pitch, <code>slowed-reverb</code> slows down and lowers pitch.
+                Omit for ordinary transcoding. EQ runs first. Use <code>format=wav</code> with an effect for
+                16-bit PCM at the source rate (at most stereo, bitrate ignored).</li>
+            <li><strong>speedPercent</strong> (integer 1–50, effects only): change relative to original speed.
+                Defaults to 20 for Nightcore and 15 for Slowed. Duration = source duration divided by the speed factor.</li>
+            <li><strong>reverbPercent</strong> (integer 0–100, slowed-reverb only): wet mix, default 25.
+                Example: <code>?id=TRACK_ID&amp;effect=slowed-reverb&amp;speedPercent=10&amp;reverbPercent=30&amp;format=opus&amp;container=caf</code>.</li>
             <li><strong>format</strong> (string, optional): <code>mp3</code> (default) or <code>opus</code>. Opus comes
                 at 48 kHz, stereo at most; it sounds about as good as MP3 at half the bitrate, so it suits metered or
                 slow connections. Servers with it list <code>opus-transcode</code> in <code>/api/search/features</code>.</li>
@@ -174,7 +182,7 @@
         <p><strong>Responses</strong>:</p>
         <ul>
             <li><strong>200 OK</strong>: Returns the transcoded track.</li>
-            <li><strong>400 Bad Request</strong>: <code>format</code> is not <code>mp3</code> or <code>opus</code>, or
+            <li><strong>400 Bad Request</strong>: Invalid effect, percentages or format, or
                 <code>container</code> is not <code>ogg</code> or <code>caf</code>.</li>
             <li><strong>404 Not Found</strong>: Track not found, or the EQ filter doesn't exist or isn't visible to the
                 user.</li>

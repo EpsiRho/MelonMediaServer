@@ -1,4 +1,5 @@
 ﻿using Melon.Models;
+using MelonWebApi.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -12,6 +13,7 @@ using Microsoft.AspNetCore.Authorization;
 using ATL.Playlist;
 using NAudio.Wave;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.AspNetCore.Components.Forms;
 using NAudio.Lame;
 using Concentus.Structs;
@@ -139,29 +141,42 @@ namespace MelonWebApi.Controllers
         /// sounds about as good as MP3 at roughly half the bitrate, for metered or slow connections. Opus comes in
         /// <paramref name="container"/> "ogg" (default) or "caf": Apple devices can't open Ogg, but play Opus in CAF
         /// natively and gaplessly (the encoder's start-up delay is recorded for the player to trim).
+        /// Optional effect: nightcore (speed up 20%) or slowed-reverb (slow down 15%, 25% wet).
+        /// speedPercent is the amount of change (1-50), reverbPercent is 0-100 for slowed-reverb.
+        /// Use format=wav with an effect for PCM without lossy compression.
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track-transcode")]
-        public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3", string container = "ogg")
+        public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3", string container = "ogg",
+            string? effect = null, int? speedPercent = null, int? reverbPercent = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
             // Party guests (Pass) stream only the song their Listening Party is on, and the next one.
             if (User.IsInRole("Pass") && !PartyManager.PassMayStream(curId, id)) return StatusCode(403, "Guests can only play the party's current song.");
+            bool validEffect = PlaybackEffect.TryParse(effect, speedPercent, reverbPercent, out var fx);
             var args = new WebApiEventArgs("api/download/track-transcode", curId, new Dictionary<string, object>()
             {
                 { "id", id },
                 { "eq", eq },
                 { "format", format },
-                { "container", container }
+                { "container", container },
+                { "effect", effect ?? "none" },
+                { "speedPercent", Math.Abs(fx.Speed) },
+                { "reverbPercent", fx.Reverb }
             });
 
             format = (format ?? "mp3").Trim().ToLowerInvariant();
-            if (format != "mp3" && format != "opus")
+            if (!validEffect)
+            {
+                args.SendEvent("Invalid playback effect", 400, Program.mWebApi);
+                return BadRequest("Use nightcore or slowed-reverb with speedPercent 1-50. Only slowed-reverb accepts reverbPercent 0-100.");
+            }
+            if (format != "mp3" && format != "opus" && !(format == "wav" && fx != default))
             {
                 args.SendEvent("Unsupported transcode format", 400, Program.mWebApi);
-                return BadRequest("format must be mp3 or opus.");
+                return BadRequest("format must be mp3, opus, or wav with an effect.");
             }
             container = (container ?? "ogg").Trim().ToLowerInvariant();
             if (format == "opus" && container != "ogg" && container != "caf")
@@ -203,20 +218,21 @@ namespace MelonWebApi.Controllers
             }
 
             // Only the extension changes ("Love.mp3.flac" used to become "Love.flac.flac" -> "Love.mp3.mp3").
-            string filename = Path.ChangeExtension(Path.GetFileName(track.Path), caf ? "caf" : format == "opus" ? "opus" : "mp3");
+            string filename = Path.ChangeExtension(Path.GetFileName(track.Path), caf ? "caf" : format);
 
             if (format == "opus")
             {
                 if (transcodeBitrate == 0) transcodeBitrate = 128;
                 transcodeBitrate = Math.Clamp(transcodeBitrate, 16, 256);
             }
+            else if (format == "wav") transcodeBitrate = 0;
             else if (transcodeBitrate < 32 || transcodeBitrate > 320) transcodeBitrate = 256;
 
             // Encode once into a cache file and serve that with range support. Media players (Windows Media Foundation,
             // browsers) issue several Range requests per track; previously each one re-encoded the whole file in
             // memory before sending a byte, which could stall playback start for many seconds under load.
             string cached;
-            try { cached = await TranscodeCache.GetAsync(track._id, track.Path, transcodeBitrate, eqSettings, caf ? "opus-caf" : format, HttpContext.RequestAborted); }
+            try { cached = await TranscodeCache.GetAsync(track._id, track.Path, transcodeBitrate, eqSettings, fx, caf ? "opus-caf" : format, HttpContext.RequestAborted); }
             catch (OperationCanceledException) { return new EmptyResult(); }
             catch (InvalidOperationException ex) when (ex.Message.Contains("ffmpeg", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("ffprobe", StringComparison.OrdinalIgnoreCase))
             {
@@ -232,7 +248,7 @@ namespace MelonWebApi.Controllers
             }
 
             args.SendEvent("Track file sent", 200, Program.mWebApi);
-            return new FileStreamResult(new FileStream(cached, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true), caf ? "audio/x-caf" : format == "opus" ? "audio/ogg; codecs=opus" : "audio/mpeg")
+            return new FileStreamResult(new FileStream(cached, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true), format == "wav" ? "audio/wav" : caf ? "audio/x-caf" : format == "opus" ? "audio/ogg; codecs=opus" : "audio/mpeg")
             {
                 EnableRangeProcessing = true,
                 FileDownloadName = filename
@@ -499,21 +515,42 @@ namespace MelonWebApi.Controllers
     /// </summary>
     internal static class TranscodeCache
     {
+        static TranscodeCache()
+        {
+            // NAudio.Lame loads an embedded architecture-specific wrapper which imports a Windows DLL
+            // name even on Linux. Bind that wrapper to the distribution's libmp3lame instead.
+            if (!OperatingSystem.IsLinux()) return;
+            AppDomain.CurrentDomain.AssemblyLoad += BindLame;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                if (assembly.GetName().Name == "LameDLLWrap") BindLame(null, new AssemblyLoadEventArgs(assembly));
+
+            static void BindLame(object? sender, AssemblyLoadEventArgs args)
+            {
+                if (args.LoadedAssembly.GetName().Name != "LameDLLWrap") return;
+                AppDomain.CurrentDomain.AssemblyLoad -= BindLame;
+                NativeLibrary.SetDllImportResolver(args.LoadedAssembly, (name, _, _) =>
+                    (name is "libmp3lame.64.dll" or "libmp3lame.32.dll") && NativeLibrary.TryLoad("libmp3lame.so.0", out var handle)
+                        ? handle : IntPtr.Zero);
+            }
+        }
+
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> _inflight = new();
         private static readonly string Dir = Path.Combine(Path.GetTempPath(), "MelonTranscodes");
         private const long MaxBytes = 2L * 1024 * 1024 * 1024;
         private static readonly SemaphoreSlim _gate = new(Math.Max(2, Environment.ProcessorCount / 2));
 
-        public static async Task<string> GetAsync(string id, string sourcePath, int kbps, Nova.Dsp.EqualizerSettings eq, string format, CancellationToken ct)
+        public static async Task<string> GetAsync(string id, string sourcePath, int kbps, Nova.Dsp.EqualizerSettings eq, PlaybackEffect fx, string format, CancellationToken ct)
         {
             Directory.CreateDirectory(Dir);
             var stamp = File.GetLastWriteTimeUtc(sourcePath).Ticks;
             // The EQ part is a hash of the filter's sound settings, so editing a filter gets a fresh encode.
             var eqKey = eq == null ? "" : "_eq" + EqFilters.Fingerprint(eq);
             // "_g": encodes from before the gapless header was written are left for Trim to clear, not served.
+            eqKey += fx.CacheKey;
             var dest = format switch
             {
-                "opus" => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}.opus"),
+                "wav" => Path.Combine(Dir, $"{id}_{stamp}{eqKey}.wav"),
+                "opus" => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_v2.opus"),
                 "opus-caf" => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}.caf"),
                 _ => Path.Combine(Dir, $"{id}_{kbps}_{stamp}{eqKey}_g.mp3"),
             };
@@ -527,9 +564,9 @@ namespace MelonWebApi.Controllers
                 {
                     return format switch
                     {
-                        "opus" => EncodeOpus(sourcePath, d, kbps, eq, caf: false),
-                        "opus-caf" => EncodeOpus(sourcePath, d, kbps, eq, caf: true),
-                        _ => Encode(sourcePath, d, kbps, eq),
+                        "opus" => EncodeOpus(sourcePath, d, kbps, eq, fx, caf: false),
+                        "opus-caf" => EncodeOpus(sourcePath, d, kbps, eq, fx, caf: true),
+                        _ => Encode(sourcePath, d, kbps, eq, fx, format == "wav"),
                     };
                 }
                 finally { _gate.Release(); }
@@ -538,7 +575,7 @@ namespace MelonWebApi.Controllers
             finally { if (lazy.Value.IsCompleted) _inflight.TryRemove(dest, out _); }
         }
 
-        private static string Encode(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq)
+        private static string Encode(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq, PlaybackEffect fx, bool wav)
         {
             var part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
             try
@@ -550,18 +587,29 @@ namespace MelonWebApi.Controllers
                     // EQ runs at the source rate, before any resampling.
                     ISampleProvider samples = reader as ISampleProvider ?? reader.ToSampleProvider();
                     ISampleProvider source = eq == null ? samples : new Services.EqSampleProvider(samples, eq);
-                    IWaveProvider input = rate == reader.WaveFormat.SampleRate
-                        ? (eq == null ? reader : source.ToWaveProvider())
-                        : new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(source, rate).ToWaveProvider();
-                    // Read/write, not write-only: LAME only writes its gapless header (the Info frame recording the
-                    // encoder delay and padding) on a stream it can read back. Without it every transcode starts and
-                    // ends with ~25 ms of silence no player can trim, a cut and a click between songs of a continuous mix.
-                    using var fs = new FileStream(part, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 16);
-                    using var writer = new LameMP3FileWriter(fs, input.WaveFormat, new LameConfig { BitRate = kbps, OutputSampleRate = rate });
-                    var buffer = new byte[input.WaveFormat.AverageBytesPerSecond];
-                    int read;
-                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0) writer.Write(buffer, 0, read);
-                    writer.Flush();
+                    if (fx != default)
+                    {
+                        if (source.WaveFormat.Channels > 2) source = new StereoFold(source);
+                        source = fx.Apply(source, wav ? reader.WaveFormat.SampleRate : rate);
+                    }
+                    else if (rate != reader.WaveFormat.SampleRate)
+                        source = new WdlResamplingSampleProvider(source, rate);
+
+                    if (wav) WaveFileWriter.CreateWaveFile16(part, source);
+                    else
+                    {
+                        IWaveProvider input = fx == default && eq == null && rate == reader.WaveFormat.SampleRate
+                            ? reader : source.ToWaveProvider();
+                        // Read/write, not write-only: LAME only writes its gapless header (the Info frame recording the
+                        // encoder delay and padding) on a stream it can read back. Without it every transcode starts and
+                        // ends with ~25 ms of silence no player can trim, a cut and a click between songs of a continuous mix.
+                        using var fs = new FileStream(part, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 16);
+                        using var writer = new LameMP3FileWriter(fs, input.WaveFormat, new LameConfig { BitRate = kbps, OutputSampleRate = rate });
+                        var buffer = new byte[input.WaveFormat.AverageBytesPerSecond];
+                        int read;
+                        while ((read = input.Read(buffer, 0, buffer.Length)) > 0) writer.Write(buffer, 0, read);
+                        writer.Flush();
+                    }
                 }
                 File.Move(part, dest, true);
             }
@@ -579,7 +627,7 @@ namespace MelonWebApi.Controllers
         /// are resampled; more than two channels are folded down to stereo (front left/right plus half the centre),
         /// which is what a phone on mobile data plays.
         /// </summary>
-        private static string EncodeOpus(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq, bool caf)
+        private static string EncodeOpus(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq, PlaybackEffect fx, bool caf)
         {
             var part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
             try
@@ -589,7 +637,8 @@ namespace MelonWebApi.Controllers
                     ISampleProvider source = reader as ISampleProvider ?? reader.ToSampleProvider();
                     if (eq != null) source = new Services.EqSampleProvider(source, eq);
                     if (source.WaveFormat.Channels > 2) source = new StereoFold(source);
-                    if (source.WaveFormat.SampleRate != 48000) source = new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(source, 48000);
+                    if (fx != default) source = fx.Apply(source, 48000);
+                    else if (source.WaveFormat.SampleRate != 48000) source = new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(source, 48000);
                     int channels = source.WaveFormat.Channels;
 
                     var encoder = Concentus.OpusCodecFactory.CreateEncoder(48000, channels, OpusApplication.OPUS_APPLICATION_AUDIO);
@@ -598,7 +647,7 @@ namespace MelonWebApi.Controllers
                     encoder.UseVBR = true;
                     encoder.SignalType = OpusSignal.OPUS_SIGNAL_MUSIC;
 
-                    using var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
+                    using var fs = new FileStream(part, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 16);
                     if (caf)
                     {
                         OpusCaf.Write(fs, encoder, source, channels);
@@ -610,8 +659,10 @@ namespace MelonWebApi.Controllers
                         var ogg = new OpusOggWriteStream(encoder, fs, tags, 48000, 5, true);
                         var buffer = new float[48000 / 10 * channels]; // 100 ms
                         int read;
-                        while ((read = source.Read(buffer, 0, buffer.Length)) > 0) ogg.WriteSamples(buffer, 0, read / channels);
+                        // WriteSamples counts interleaved samples, not frames. Older stereo caches lost half of each block.
+                        while ((read = source.Read(buffer, 0, buffer.Length)) > 0) ogg.WriteSamples(buffer, 0, read);
                         ogg.Finish();
+                        FinalizeOgg(fs);
                     }
                 }
                 File.Move(part, dest, true);
@@ -623,6 +674,30 @@ namespace MelonWebApi.Controllers
             }
             _ = Task.Run(Trim);
             return dest;
+        }
+
+        // Concentus.OggFile 1.0.7 ends with a page containing one zero-byte Opus packet.
+        // FFmpeg flags that packet as corrupt. Keep the EOS flag, but write zero segments.
+        private static void FinalizeOgg(FileStream stream)
+        {
+            Span<byte> page = stackalloc byte[28];
+            stream.Seek(-page.Length, SeekOrigin.End);
+            stream.ReadExactly(page);
+            if (!page.StartsWith("OggS"u8) || page[5] != 4 || page[26] != 1 || page[27] != 0) return;
+
+            stream.Seek(-page.Length, SeekOrigin.End);
+            page = page[..27];
+            page[22..].Clear(); // checksum and segment count
+            uint crc = 0;
+            foreach (byte value in page)
+            {
+                crc ^= (uint)value << 24;
+                for (int bit = 0; bit < 8; bit++)
+                    crc = (crc << 1) ^ ((crc & 0x80000000) != 0 ? 0x04c11db7u : 0u);
+            }
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(page[22..], crc);
+            stream.Write(page);
+            stream.SetLength(stream.Position);
         }
 
         /// <summary>
@@ -786,7 +861,7 @@ namespace MelonWebApi.Controllers
         {
             try
             {
-                var files = new DirectoryInfo(Dir).EnumerateFiles().Where(f => f.Extension is ".mp3" or ".opus" or ".caf").OrderBy(f => f.LastAccessTimeUtc).ToList();
+                var files = new DirectoryInfo(Dir).EnumerateFiles().Where(f => f.Extension is ".mp3" or ".opus" or ".caf" or ".wav").OrderBy(f => f.LastAccessTimeUtc).ToList();
                 long total = files.Sum(f => f.Length);
                 foreach (var f in files)
                 {
