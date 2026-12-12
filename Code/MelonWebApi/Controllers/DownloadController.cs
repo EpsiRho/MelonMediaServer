@@ -143,19 +143,23 @@ namespace MelonWebApi.Controllers
         /// natively and gaplessly (the encoder's start-up delay is recorded for the player to trim).
         /// Optional effect: nightcore (speed up 20%) or slowed-reverb (slow down 15%, 25% wet).
         /// speedPercent is the amount of change (1-50), reverbPercent is 0-100 for slowed-reverb.
+        /// 8d takes rotationSeconds (3-30) and depthPercent (1-100), bass-boost takes bassDb (1-15),
+        /// and other-room takes distancePercent (1-100).
         /// Use format=wav with an effect for PCM without lossy compression.
         /// </summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [HttpGet("track-transcode")]
         public async Task<IActionResult> DownloadTrackTranscode(string id, int transcodeBitrate = 0, string eq = null, string format = "mp3", string container = "ogg",
-            string? effect = null, int? speedPercent = null, int? reverbPercent = null)
+            string? effect = null, int? speedPercent = null, int? reverbPercent = null,
+            int? rotationSeconds = null, int? depthPercent = null, int? bassDb = null, int? distancePercent = null)
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
                       .Select(c => c.Value).FirstOrDefault();
             // Party guests (Pass) stream only the song their Listening Party is on, and the next one.
             if (User.IsInRole("Pass") && !PartyManager.PassMayStream(curId, id)) return StatusCode(403, "Guests can only play the party's current song.");
-            bool validEffect = PlaybackEffect.TryParse(effect, speedPercent, reverbPercent, out var fx);
+            bool validEffect = PlaybackEffect.TryParse(effect, speedPercent, reverbPercent, out var fx,
+                rotationSeconds, depthPercent, bassDb, distancePercent);
             var args = new WebApiEventArgs("api/download/track-transcode", curId, new Dictionary<string, object>()
             {
                 { "id", id },
@@ -164,14 +168,18 @@ namespace MelonWebApi.Controllers
                 { "container", container },
                 { "effect", effect ?? "none" },
                 { "speedPercent", Math.Abs(fx.Speed) },
-                { "reverbPercent", fx.Reverb }
+                { "reverbPercent", fx.Reverb },
+                { "rotationSeconds", fx.RotationSeconds },
+                { "depthPercent", fx.Depth },
+                { "bassDb", fx.BassDb },
+                { "distancePercent", fx.Distance }
             });
 
             format = (format ?? "mp3").Trim().ToLowerInvariant();
             if (!validEffect)
             {
                 args.SendEvent("Invalid playback effect", 400, Program.mWebApi);
-                return BadRequest("Use nightcore or slowed-reverb with speedPercent 1-50. Only slowed-reverb accepts reverbPercent 0-100.");
+                return BadRequest("Invalid effect or parameters. Use nightcore, slowed-reverb, 8d, bass-boost or other-room with only its supported controls.");
             }
             if (format != "mp3" && format != "opus" && !(format == "wav" && fx != default))
             {

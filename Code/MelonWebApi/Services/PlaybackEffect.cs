@@ -4,28 +4,45 @@ using Nova.Dsp;
 
 namespace MelonWebApi.Services;
 
-/// <summary>Signed change in playback speed and wet mix, both in whole percent.</summary>
-internal readonly record struct PlaybackEffect(int Speed, int Reverb)
-{
-    public string CacheKey => Speed == 0 ? "" : FormattableString.Invariant($"_fx1_{Speed}_{Reverb}");
+internal enum Preset { Varispeed, Orbit, Bass, OtherRoom }
 
-    public static bool TryParse(string? name, int? speed, int? reverb, out PlaybackEffect effect)
+internal readonly record struct PlaybackEffect(int Speed, int Reverb, Preset Kind = Preset.Varispeed,
+    int RotationSeconds = 0, int Depth = 0, int BassDb = 0, int Distance = 0)
+{
+    public string CacheKey => Kind switch
+    {
+        Preset.Orbit => FormattableString.Invariant($"_orbit1_{RotationSeconds}_{Depth}"),
+        Preset.Bass => FormattableString.Invariant($"_bass1_{BassDb}"),
+        Preset.OtherRoom => FormattableString.Invariant($"_room1_{Distance}"),
+        _ => Speed == 0 ? "" : FormattableString.Invariant($"_fx1_{Speed}_{Reverb}")
+    };
+
+    public static bool TryParse(string? name, int? speed, int? reverb, out PlaybackEffect effect,
+        int? rotationSeconds = null, int? depthPercent = null, int? bassDb = null, int? distancePercent = null)
     {
         effect = default;
-        if (speed is < 1 or > 50 || reverb is < 0 or > 100) return false;
-        switch (name?.Trim().ToLowerInvariant())
+        if (speed is < 1 or > 50 || reverb is < 0 or > 100 || rotationSeconds is < 3 or > 30
+            || depthPercent is < 1 or > 100 || bassDb is < 1 or > 15 || distancePercent is < 1 or > 100)
+            return false;
+
+        var mode = name?.Trim().ToLowerInvariant();
+        if ((speed != null && mode is not ("nightcore" or "slowed-reverb"))
+            || (reverb != null && mode != "slowed-reverb")
+            || ((rotationSeconds != null || depthPercent != null) && mode != "8d")
+            || (bassDb != null && mode != "bass-boost")
+            || (distancePercent != null && mode != "other-room")) return false;
+
+        switch (mode)
         {
-            case null or "" or "none":
-                return speed == null && reverb == null;
-            case "nightcore" when reverb == null:
-                effect = new(speed ?? 20, 0);
-                return true;
-            case "slowed-reverb":
-                effect = new(-(speed ?? 15), reverb ?? 25);
-                return true;
-            default:
-                return false;
+            case null or "" or "none": return true;
+            case "nightcore": effect = new(speed ?? 20, 0); break;
+            case "slowed-reverb": effect = new(-(speed ?? 15), reverb ?? 25); break;
+            case "8d": effect = new(0, 0, Preset.Orbit, rotationSeconds ?? 10, depthPercent ?? 80); break;
+            case "bass-boost": effect = new(0, 0, Preset.Bass, BassDb: bassDb ?? 6); break;
+            case "other-room": effect = new(0, 0, Preset.OtherRoom, Distance: distancePercent ?? 65); break;
+            default: return false;
         }
+        return true;
     }
 
     public ISampleProvider Apply(ISampleProvider source, int outputRate)
@@ -41,7 +58,83 @@ internal readonly record struct PlaybackEffect(int Speed, int Reverb)
         var clock = (int)Math.Round(rate * factor);
         if (clock != rate) source = new RateView(source, clock);
         if (clock != outputRate) source = new Resampled(source, outputRate);
+        switch (Kind)
+        {
+            case Preset.Orbit:
+                if (source.WaveFormat.Channels == 1) source = new MonoToStereoSampleProvider(source);
+                return new Orbit(source, RotationSeconds, Depth / 100f);
+            case Preset.Bass:
+                return new EqSampleProvider(source, new EqualizerSettings
+                {
+                    AutoHeadroom = true,
+                    Bands = [new EqBand { Type = EqBandType.LowShelf, Frequency = 125, Gain = BassDb }]
+                });
+            case Preset.OtherRoom:
+                // Simulate a wall between the source and listener. Sweep the cutoff logarithmically,
+                // retaining low frequencies as reflected sound overtakes the direct signal.
+                double distance = Distance / 100.0;
+                double cutoff = Math.Min(outputRate * 0.43, 7500 * Math.Pow(0.045, distance));
+                source = new EqSampleProvider(source, LowPass(cutoff, 24));
+                return new Room(source, (float)(0.12 + 0.50 * distance));
+        }
         return Reverb == 0 ? source : new Room(source, Reverb / 100f);
+    }
+
+    // Horizontal headphone orbit. The far ear hears a quieter, fractionally delayed signal.
+    // A moving low-pass shadow distinguishes the rear half of the orbit from the front.
+    private sealed class Orbit : ISampleProvider
+    {
+        private readonly ISampleProvider _input;
+        private readonly float _depth, _maxDelay, _smoothing;
+        private readonly float[] _left, _right;
+        private readonly double _step;
+        private double _phase;
+        private int _cursor;
+        private float _lowL, _lowR;
+        public WaveFormat WaveFormat => _input.WaveFormat;
+
+        public Orbit(ISampleProvider input, int seconds, float depth)
+        {
+            _input = input;
+            _depth = depth;
+            int rate = WaveFormat.SampleRate;
+            _step = Math.Tau / (seconds * (double)rate);
+            _maxDelay = rate * 0.00065f;
+            _smoothing = 1 - MathF.Exp(-MathF.Tau * 2400 / rate);
+            _left = new float[(int)Math.Ceiling(_maxDelay) + 2];
+            _right = new float[_left.Length];
+        }
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            int n = _input.Read(buffer, offset, count - count % 2);
+            for (int i = offset; i < offset + n; i += 2)
+            {
+                var (sin, cos) = Math.SinCos(_phase);
+                float pan = (float)sin * _depth;
+                float rear = (1 - (float)cos) * 0.32f * _depth;
+                float cross = Math.Abs(pan) * 0.35f;
+                float l = buffer[i], r = buffer[i + 1];
+                buffer[i] = Ear(_left, ref _lowL, l + cross * (r - l), Math.Max(0, pan), rear);
+                buffer[i + 1] = Ear(_right, ref _lowR, r + cross * (l - r), Math.Max(0, -pan), rear);
+                if (++_cursor == _left.Length) _cursor = 0;
+                _phase += _step;
+                if (_phase >= Math.Tau) _phase -= Math.Tau;
+            }
+            return n;
+        }
+
+        private float Ear(float[] ring, ref float low, float input, float far, float rear)
+        {
+            ring[_cursor] = input;
+            float delay = _maxDelay * far;
+            int index = _cursor - (int)delay;
+            if (index < 0) index += ring.Length;
+            int previous = index == 0 ? ring.Length - 1 : index - 1;
+            float sample = ring[index] + (delay - (int)delay) * (ring[previous] - ring[index]);
+            low += _smoothing * (sample - low);
+            return (sample + (rear + 0.30f * far) * (low - sample)) * (1 - 0.72f * far);
+        }
     }
 
     private static EqualizerSettings LowPass(double cutoff, int slope) => new()

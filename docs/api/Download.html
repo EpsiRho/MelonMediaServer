@@ -162,7 +162,15 @@
                 <code>nightcore</code> speeds up and raises pitch, <code>slowed-reverb</code> slows down and lowers pitch.
                 Omit for ordinary transcoding. EQ runs first. Use <code>format=wav</code> with an effect for
                 16-bit PCM at the source rate (at most stereo, bitrate ignored).</li>
-            <li><strong>speedPercent</strong> (integer 1–50, effects only): change relative to original speed.
+            <li>Servers advertising <code>effect-transcode-v2</code> also support these effects at original speed.
+                Parameters are optional integers. Only send controls for the selected effect.
+                <ul>
+                    <li><code>8d</code> rotates stereo sound for headphones. <code>rotationSeconds</code> sets the period (3–30, default 10), <code>depthPercent</code> sets intensity (1–100, default 80).</li>
+                    <li><code>bass-boost</code> applies a 125 Hz low shelf with automatic headroom. <code>bassDb</code> sets gain (1–15, default 6).</li>
+                    <li><code>other-room</code> muffles highs and adds room reflections. <code>distancePercent</code> sets distance (1–100, default 65).</li>
+                </ul>
+            </li>
+            <li><strong>speedPercent</strong> (integer 1–50, nightcore or slowed-reverb only): change relative to original speed.
                 Defaults to 20 for Nightcore and 15 for Slowed. Duration = source duration divided by the speed factor.</li>
             <li><strong>reverbPercent</strong> (integer 0–100, slowed-reverb only): wet mix, default 25.
                 Example: <code>?id=TRACK_ID&amp;effect=slowed-reverb&amp;speedPercent=10&amp;reverbPercent=30&amp;format=opus&amp;container=caf</code>.</li>
