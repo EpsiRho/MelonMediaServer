@@ -54,6 +54,11 @@ public sealed partial class MainWindow
         foreach (Control control in transfers.Children) control.IsEnabled = connected;
         page.Children.Add(Card(transfers));
 
+        Section(page, "Recently deleted");
+        var deleted = ButtonFor("View tracks", ShowDeletedTracks, refresh: false);
+        deleted.IsEnabled = connected && !status.SetupRequired;
+        page.Children.Add(Card(Row(Text(T("Restore tracks before Melon removes their files.")), deleted)));
+
         Section(page, "Maintenance");
         var hours = new NumberBox { Value = config.QueueCleanupHours, Minimum = -1, Maximum = 1000000,
             Header = T("Queue cleanup frequency (hours)"), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };

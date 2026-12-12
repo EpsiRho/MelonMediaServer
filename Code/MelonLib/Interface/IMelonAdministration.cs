@@ -154,6 +154,8 @@ public interface IMelonAdministration
     void SetQueueCleanupHours(double hours);
     /// <summary>Minutes a deleted track can still be recovered before its file is deleted (0–43200, 30 days).</summary>
     void SetDeletionGraceMinutes(double minutes);
+    TrashView[] ListDeletedTracks();
+    Task<EditResult> RestoreDeletedTracks(string[] ids);
     /// <summary>Upload size limits in megabytes (artwork 1–200, playlist imports 1–100). Not exposed over the web API.</summary>
     void SetUploadLimits(int artMegabytes, int playlistMegabytes);
     /// <summary>Server log size: megabytes per file (1–1024) and files kept (1–100). Applies after a restart.</summary>
