@@ -183,6 +183,22 @@ public sealed partial class ServerAdministration : IMelonAdministration
         ChangeSettings(s => s.DeletionGraceMinutes = minutes);
     }
 
+    public TrashView[] ListDeletedTracks() => [.. LibraryEditor.ListTrash()];
+
+    public async Task<EditResult> RestoreDeletedTracks(string[] ids)
+    {
+        if (ids.Length == 0 || ids.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException("Select at least one deleted track.");
+        try
+        {
+            return await LibraryEditor.Recover(ids.Distinct(StringComparer.Ordinal).ToList(), "local-controller");
+        }
+        catch (EditException ex)
+        {
+            throw new InvalidOperationException(ex.Message, ex);
+        }
+    }
+
     public void SetUploadLimits(int artMegabytes, int playlistMegabytes)
     {
         if (artMegabytes is < 1 or > 200) throw new ArgumentException("Artwork limit must be 1–200 MB.");
