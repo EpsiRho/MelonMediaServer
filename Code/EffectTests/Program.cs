@@ -82,6 +82,8 @@ for (int i = 0; i < 40; i++)
 }
 Console.WriteLine("Orbit, bass and room checks passed.");
 
+if (args.Contains("--visuals")) await VisualTests.Run();
+
 sealed class TestSignal(bool impulse, int frequency = 440, int seconds = 1) : ISampleProvider
 {
     private int _frame;

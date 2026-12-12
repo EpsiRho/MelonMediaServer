@@ -272,20 +272,26 @@ public sealed class VisualsService
 
     public bool Enabled { get { lock (gate) return config.Enabled; } }
 
-    private static string Stamp(string sourcePath) => File.GetLastWriteTimeUtc(sourcePath).Ticks.ToString();
+    private static string Stamp(string sourcePath, bool rendered)
+    {
+        // Render names already include the source revision, EQ fingerprint, preset, codec and bitrate.
+        // Their identity survives eviction and re-encoding, even on filesystems with coarse timestamps.
+        if (!rendered) return File.GetLastWriteTimeUtc(sourcePath).Ticks.ToString();
+        return "render" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(sourcePath))))[..32];
+    }
 
     /// <summary>Path of the cached .fvz for a track in a format, generating it first if needed.</summary>
-    public async Task<string> GetFvzAsync(string trackId, string sourcePath, VisualFormat format, CancellationToken token)
+    public async Task<string> GetFvzAsync(string trackId, string sourcePath, VisualFormat format, CancellationToken token, bool rendered = false)
     {
-        var dest = Path.Combine(CacheDirectory, $"{SafeId(trackId)}_{Stamp(sourcePath)}_{FormatKey(format)}.fvz");
+        var dest = Path.Combine(CacheDirectory, $"{SafeId(trackId)}_{Stamp(sourcePath, rendered)}_{FormatKey(format)}.fvz");
         await Ensure(dest, () => GenerateFvz(sourcePath, dest, format), token);
         return dest;
     }
 
     /// <summary>Paths of the cached beat-times and moments JSON for a track (one analysis produces both).</summary>
-    public async Task<(string Beats, string Moments)> GetAnalysisAsync(string trackId, string sourcePath, CancellationToken token)
+    public async Task<(string Beats, string Moments)> GetAnalysisAsync(string trackId, string sourcePath, CancellationToken token, bool rendered = false)
     {
-        var stem = Path.Combine(CacheDirectory, $"{SafeId(trackId)}_{Stamp(sourcePath)}_a{VisualAnalysis.Version}");
+        var stem = Path.Combine(CacheDirectory, $"{SafeId(trackId)}_{Stamp(sourcePath, rendered)}_a{VisualAnalysis.Version}");
         string beats = stem + ".beats.json", moments = stem + ".moments.json";
         await Ensure(beats, () => GenerateAnalysis(trackId, sourcePath, beats, moments), token, also: moments);
         return (beats, moments);
@@ -385,7 +391,7 @@ public sealed class VisualsService
             // Hi-res files are analysed at 48 kHz so the FFT window covers the same time as for CD audio.
             TargetSampleRate = rate > 48000 ? 48000 : 0,
         });
-        if (!OperatingSystem.IsWindows() || AudioFiles.NeedsTrim(sourcePath))
+        if (!OperatingSystem.IsWindows() || AudioFiles.RequiresOpusDecoder(sourcePath) || AudioFiles.NeedsTrim(sourcePath))
         {
             // FFTVIS's file decoder uses NAudio, so pass samples on Unix and for Windows FLACs with oversized headers.
             int target = Math.Min(rate, 48000);

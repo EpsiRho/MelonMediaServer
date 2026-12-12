@@ -1,3 +1,4 @@
+using MelonWebApi.Services;
 using System.Security.Claims;
 using Melon.Interface;
 using Melon.LocalClasses;
@@ -93,7 +94,7 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("waveform")]
-        public async Task<ObjectResult> Waveform(string id, float width)
+        public async Task<ObjectResult> Waveform(string id, float width, [FromQuery] VisualAudioRequest audio)
         {
             var args = new WebApiEventArgs("api/visuals/waveform", CurrentUser, new Dictionary<string, object> { { "id", id }, { "width", width } });
             int w = (int)width;
@@ -103,13 +104,15 @@ namespace MelonWebApi.Controllers
                 return new ObjectResult("Width parameter is required (1–100,000).") { StatusCode = 400 };
             }
             var track = FindTrack(id);
-            if (track == null)
+            if (track == null || !System.IO.File.Exists(track.Path))
             {
                 args.SendEvent("Track not found", 404, Program.mWebApi);
                 return new ObjectResult("Track not found") { StatusCode = 404 };
             }
+            var (source, error) = await audio.ResolveAsync(track, CurrentUser, User.IsInRole("Pass"), HttpContext.RequestAborted);
+            if (error != null) return error;
             float[] waveform;
-            try { waveform = await WaveformCache.GetAsync(track.Path, w, HttpContext.RequestAborted); }
+            try { waveform = await WaveformCache.GetAsync(source, w, HttpContext.RequestAborted); }
             catch (OperationCanceledException) { return new ObjectResult("") { StatusCode = 499 }; }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidDataException or FormatException)
             {
@@ -198,7 +201,7 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("fvz")]
-        public async Task<IActionResult> Fvz(string id, [FromQuery] VisualFormatRequest format)
+        public async Task<IActionResult> Fvz(string id, [FromQuery] VisualFormatRequest format, [FromQuery] VisualAudioRequest audio)
         {
             var args = new WebApiEventArgs("api/visuals/fvz", CurrentUser, new Dictionary<string, object> { { "id", id } });
             if (!VisualsService.Instance.Enabled) { args.SendEvent(Disabled, 403, Program.mWebApi); return StatusCode(403, Disabled); }
@@ -209,8 +212,10 @@ namespace MelonWebApi.Controllers
             try { resolved = VisualsService.Instance.Resolve(format); }
             catch (ArgumentException ex) { args.SendEvent(ex.Message, 400, Program.mWebApi); return BadRequest(ex.Message); }
 
+            var (source, error) = await audio.ResolveAsync(track, CurrentUser, User.IsInRole("Pass"), HttpContext.RequestAborted);
+            if (error != null) return error;
             string path;
-            try { path = await VisualsService.Instance.GetFvzAsync(track._id, track.Path, resolved, HttpContext.RequestAborted); }
+            try { path = await VisualsService.Instance.GetFvzAsync(track._id, source, resolved, HttpContext.RequestAborted, source != track.Path); }
             catch (OperationCanceledException) { return new EmptyResult(); }
             catch (Exception ex)
             {
@@ -226,15 +231,15 @@ namespace MelonWebApi.Controllers
         [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("beat-times")]
-        public Task<IActionResult> BeatTimes(string id) => Analysis(id, beats: true);
+        public Task<IActionResult> BeatTimes(string id, [FromQuery] VisualAudioRequest audio) => Analysis(id, audio, beats: true);
 
         /// <summary>An energy curve plus labelled moments (soft, energetic, peak, build, drop, beatless, silence) and sections.</summary>
         [Authorize(Roles = "Admin,User,Pass")]
         [MelonWebApi.Middleware.MediaAccess]
         [HttpGet("moments")]
-        public Task<IActionResult> Moments(string id) => Analysis(id, beats: false);
+        public Task<IActionResult> Moments(string id, [FromQuery] VisualAudioRequest audio) => Analysis(id, audio, beats: false);
 
-        private async Task<IActionResult> Analysis(string id, bool beats)
+        private async Task<IActionResult> Analysis(string id, VisualAudioRequest audio, bool beats)
         {
             string api = beats ? "api/visuals/beat-times" : "api/visuals/moments";
             var args = new WebApiEventArgs(api, CurrentUser, new Dictionary<string, object> { { "id", id } });
@@ -242,8 +247,10 @@ namespace MelonWebApi.Controllers
             var track = FindTrack(id);
             if (track == null || !System.IO.File.Exists(track.Path)) { args.SendEvent("Track not found", 404, Program.mWebApi); return NotFound("Track not found"); }
 
+            var (source, error) = await audio.ResolveAsync(track, CurrentUser, User.IsInRole("Pass"), HttpContext.RequestAborted);
+            if (error != null) return error;
             (string Beats, string Moments) paths;
-            try { paths = await VisualsService.Instance.GetAnalysisAsync(track._id, track.Path, HttpContext.RequestAborted); }
+            try { paths = await VisualsService.Instance.GetAnalysisAsync(track._id, source, HttpContext.RequestAborted, source != track.Path); }
             catch (OperationCanceledException) { return new EmptyResult(); }
             catch (Exception ex)
             {

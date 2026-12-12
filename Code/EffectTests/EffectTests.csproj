@@ -7,6 +7,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MelonWebApi/MelonWebApi.csproj" />
-    <Compile Include="../MelonWebApi/Services/PlaybackEffect.cs" Link="PlaybackEffect.cs" />
   </ItemGroup>
 </Project>

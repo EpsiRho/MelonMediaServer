@@ -228,14 +228,6 @@ namespace MelonWebApi.Controllers
             // Only the extension changes ("Love.mp3.flac" used to become "Love.flac.flac" -> "Love.mp3.mp3").
             string filename = Path.ChangeExtension(Path.GetFileName(track.Path), caf ? "caf" : format);
 
-            if (format == "opus")
-            {
-                if (transcodeBitrate == 0) transcodeBitrate = 128;
-                transcodeBitrate = Math.Clamp(transcodeBitrate, 16, 256);
-            }
-            else if (format == "wav") transcodeBitrate = 0;
-            else if (transcodeBitrate < 32 || transcodeBitrate > 320) transcodeBitrate = 256;
-
             // Encode once into a cache file and serve that with range support. Media players (Windows Media Foundation,
             // browsers) issue several Range requests per track; previously each one re-encoded the whole file in
             // memory before sending a byte, which could stall playback start for many seconds under load.
@@ -547,8 +539,15 @@ namespace MelonWebApi.Controllers
         private const long MaxBytes = 2L * 1024 * 1024 * 1024;
         private static readonly SemaphoreSlim _gate = new(Math.Max(2, Environment.ProcessorCount / 2));
 
-        public static async Task<string> GetAsync(string id, string sourcePath, int kbps, Nova.Dsp.EqualizerSettings eq, PlaybackEffect fx, string format, CancellationToken ct)
+        public static async Task<string> GetAsync(string id, string sourcePath, int kbps, Nova.Dsp.EqualizerSettings? eq, PlaybackEffect fx, string format, CancellationToken ct)
         {
+            // Playback and all visual endpoints share bitrate normalization and cache identity.
+            kbps = format switch
+            {
+                "opus" or "opus-caf" => kbps == 0 ? 128 : Math.Clamp(kbps, 16, 256),
+                "wav" => 0,
+                _ => kbps is < 32 or > 320 ? 256 : kbps
+            };
             Directory.CreateDirectory(Dir);
             var stamp = File.GetLastWriteTimeUtc(sourcePath).Ticks;
             // The EQ part is a hash of the filter's sound settings, so editing a filter gets a fresh encode.
@@ -570,6 +569,7 @@ namespace MelonWebApi.Controllers
                 await _gate.WaitAsync();
                 try
                 {
+                    if (File.Exists(d)) return d;
                     return format switch
                     {
                         "opus" => EncodeOpus(sourcePath, d, kbps, eq, fx, caf: false),
@@ -577,13 +577,12 @@ namespace MelonWebApi.Controllers
                         _ => Encode(sourcePath, d, kbps, eq, fx, format == "wav"),
                     };
                 }
-                finally { _gate.Release(); }
+                finally { _gate.Release(); _inflight.TryRemove(d, out _); }
             })));
-            try { return await lazy.Value.WaitAsync(ct); }
-            finally { if (lazy.Value.IsCompleted) _inflight.TryRemove(dest, out _); }
+            return await lazy.Value.WaitAsync(ct);
         }
 
-        private static string Encode(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq, PlaybackEffect fx, bool wav)
+        private static string Encode(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings? eq, PlaybackEffect fx, bool wav)
         {
             var part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
             try
@@ -600,7 +599,7 @@ namespace MelonWebApi.Controllers
                         if (source.WaveFormat.Channels > 2) source = new StereoFold(source);
                         source = fx.Apply(source, wav ? reader.WaveFormat.SampleRate : rate);
                     }
-                    else if (rate != reader.WaveFormat.SampleRate)
+                    else if (!wav && rate != reader.WaveFormat.SampleRate)
                         source = new WdlResamplingSampleProvider(source, rate);
 
                     if (wav) WaveFileWriter.CreateWaveFile16(part, source);
@@ -635,7 +634,7 @@ namespace MelonWebApi.Controllers
         /// are resampled; more than two channels are folded down to stereo (front left/right plus half the centre),
         /// which is what a phone on mobile data plays.
         /// </summary>
-        private static string EncodeOpus(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings eq, PlaybackEffect fx, bool caf)
+        private static string EncodeOpus(string sourcePath, string dest, int kbps, Nova.Dsp.EqualizerSettings? eq, PlaybackEffect fx, bool caf)
         {
             var part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
             try
