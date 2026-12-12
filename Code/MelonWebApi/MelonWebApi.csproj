@@ -45,6 +45,7 @@
 
   <ItemGroup>
     <Content Update="wwwroot\reset-password.html" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="EffectTests" />
     <Folder Include="Services\" />
   </ItemGroup>
 

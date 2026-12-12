@@ -46,10 +46,13 @@ public static class AudioFiles
         }
     }
 
+    internal static bool RequiresOpusDecoder(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".opus" or ".caf" or ".ogg";
+
     /// <summary>Opens a track for sequential analysis and reports its decoded PCM length.</summary>
     public static WaveStream OpenVisualReader(string path)
     {
-        if (OperatingSystem.IsWindows()) return OpenReader(path);
+        if (OperatingSystem.IsWindows()) return RequiresOpusDecoder(path) ? new FfmpegAudioReader(path) : OpenReader(path);
         string extension = Path.GetExtension(path);
         if (extension.Equals(".wav", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".aiff", StringComparison.OrdinalIgnoreCase))
