@@ -126,6 +126,23 @@ public static class NetAddresses
         try { return u.AddressPreferredLifetime; } catch (PlatformNotSupportedException) { return 0; }
     }
 
+    private static (bool On, DateTime At) tailnet = (false, DateTime.MinValue);
+    /// <summary>
+    /// Whether this computer is on a tailnet right now, looked up at most every 30 seconds (it's asked on every request). An
+    /// Overlay address is only a Tailscale device when this is true; otherwise 100.64.0.0/10 could be a carrier's shared NAT.
+    /// </summary>
+    public static bool OnTailnet
+    {
+        get
+        {
+            var t = tailnet;
+            if (DateTime.UtcNow - t.At < TimeSpan.FromSeconds(30)) return t.On;
+            bool on = Tailscale() != null;
+            tailnet = (on, DateTime.UtcNow);
+            return on;
+        }
+    }
+
     /// <summary>This computer's Tailscale IPv4 address, when Tailscale is running.</summary>
     public static IPAddress? Tailscale()
     {

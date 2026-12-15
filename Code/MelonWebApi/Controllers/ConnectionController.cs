@@ -2,6 +2,7 @@ using Melon.LocalClasses;
 using Melon.LocalClasses.Networking;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MelonWebApi.Middleware;
 
 namespace MelonWebApi.Controllers;
 
@@ -16,7 +17,8 @@ public sealed class ConnectionController : ControllerBase
     /// </summary>
     /// <remarks>
     /// - **httpsPort**: Automatic mode's HTTPS port, so an app that reached the plain HTTP port can move over.
-    /// - **plainHttp**: whether the API is served over plain HTTP too. When false, the HTTP port answers only this endpoint.
+    /// - **plainHttp**: whether the API is served over plain HTTP too, to this caller: from outside the home network (or the
+    ///   server's tailnet) it's always false. When false, the HTTP port answers only this endpoint.
     /// - **nextFingerprint** / **nextFingerprintFrom**: during a certificate upgrade, the fingerprint served from that date on.
     ///   Only sent over HTTPS: pin it alongside the current one only when this connection's certificate matched your pin.
     /// </remarks>
@@ -34,7 +36,7 @@ public sealed class ConnectionController : ControllerBase
             version = StateManager.Version,
             fingerprint = RemoteAccessService.Fingerprint(),
             httpsPort = automatic ? s.HttpsPort : (int?)null,
-            plainHttp = !automatic || s.AllowPlainHttp,
+            plainHttp = NetworkGate.PlainHttpAllowed(HttpContext.Connection.RemoteIpAddress),
             nextFingerprint = automatic && https ? NetworkIdentity.NextFingerprint : null,
             nextFingerprintFrom = automatic && https ? NetworkIdentity.NextFingerprintFromUtc : null,
         });
