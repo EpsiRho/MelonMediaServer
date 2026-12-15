@@ -117,8 +117,15 @@ public static class NetworkGuard
             if (failed >= 5 && users >= 3) Add(g.Key, 90, $"{failed} failed sign-ins for {users} different usernames: someone guessing accounts.", failed, last);
             else if (throttled > 0) Add(g.Key, 80, "Too many wrong passwords in a row; sign-in was paused for this address.", throttled, last);
             else if (failed >= 5) Add(g.Key, 60, $"{failed} failed sign-ins in the last week.", failed, last);
-            int refused = g.Count(e => e.Kind == SecurityEventKinds.OutsideRequestRefused);
-            if (refused > 0) Add(g.Key, 40, "Tried to reach Melon from outside while Remote Access was off.", refused, last);
+            // Say why it was turned away (logged with each refusal): plain HTTP from outside reads very differently from Remote
+            // Access being off, and only the second is worth a block.
+            var refusals = g.Where(e => e.Kind == SecurityEventKinds.OutsideRequestRefused).ToArray();
+            if (refusals.Length > 0)
+            {
+                var why = refusals.OrderByDescending(e => e.TimeUtc).First().Detail;
+                Add(g.Key, 40, string.IsNullOrWhiteSpace(why) ? "Turned away from outside the home network." : $"Turned away from outside the home network: {why}",
+                    refusals.Length, last);
+            }
         }
         foreach (var c in Clients())
         {
