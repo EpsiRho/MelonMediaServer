@@ -142,9 +142,11 @@ namespace Melon.LocalClasses
                     wss.StateUpdated = DateTime.UtcNow;
                     if (!string.IsNullOrEmpty(wss.DeviceName))
                     {
-                        foreach (var w in Watchers(wss))
+                        var watchers = Watchers(wss);
+                        var relayed = watchers.Count > 0 ? RelayedState(wss) : null;
+                        foreach (var w in watchers)
                         {
-                            WriteToSocket(w.Socket, "DEVICE STATE:" + wss.StateJson);
+                            WriteToSocket(w.Socket, "DEVICE STATE:" + relayed);
                         }
                     }
                 }
@@ -162,7 +164,7 @@ namespace Melon.LocalClasses
                     else
                     {
                         wss.Watching = name;
-                        if (!string.IsNullOrEmpty(target.StateJson)) WriteToSocket(wss.Socket, "DEVICE STATE:" + target.StateJson);
+                        if (!string.IsNullOrEmpty(target.StateJson)) WriteToSocket(wss.Socket, "DEVICE STATE:" + RelayedState(target));
                         NotifyWatchers(name);
                     }
                     if (!string.IsNullOrEmpty(previous) && previous != name) NotifyWatchers(previous);
@@ -285,6 +287,26 @@ namespace Melon.LocalClasses
             }
             WriteToSocket(wss.Socket, $"END PROGRESS");
         }
+        /// <summary>
+        /// A device's state as its controllers get it: its own JSON with "Device" set to the name it registered, so a
+        /// controller that just switched targets can tell a late report from the previous device apart. A state that
+        /// isn't a JSON object goes through untouched.
+        /// </summary>
+        public static string RelayedState(WSS device)
+        {
+            var json = device.StateJson;
+            try
+            {
+                if (System.Text.Json.Nodes.JsonNode.Parse(json) is System.Text.Json.Nodes.JsonObject state)
+                {
+                    state["Device"] = device.DeviceName;
+                    return state.ToJsonString();
+                }
+            }
+            catch (System.Text.Json.JsonException) { }
+            return json;
+        }
+
         /// <summary>Live sockets watching this device that are still allowed to see it.</summary>
         private static List<WSS> Watchers(WSS device)
         {
