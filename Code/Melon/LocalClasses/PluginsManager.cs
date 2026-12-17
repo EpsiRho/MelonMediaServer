@@ -24,7 +24,7 @@ namespace Melon.LocalClasses
                 var context = new PluginLoadContext(path);
                 try
                 {
-                    var assembly = context.LoadFromAssemblyPath(Path.GetFullPath(path));
+                    var assembly = context.LoadPlugin();
                     var types = assembly.GetTypes().Where(type => !type.IsAbstract && typeof(IPlugin).IsAssignableFrom(type));
                     var discovered = types.Select(type => (IPlugin)Activator.CreateInstance(type)!).ToList();
                     if (discovered.Count == 0) { context.Unload(); continue; }

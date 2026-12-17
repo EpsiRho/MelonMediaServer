@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../MelonLib/MelonLib.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../Dependency/PluginTestDependency.csproj" />
+  </ItemGroup>
+</Project>
