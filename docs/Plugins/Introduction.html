@@ -33,10 +33,17 @@
       <h2 id="installing-plugins">Installing a Plugin</h2>
       <p>
         Drop the plugin's <code>.dll</code> into the <code>Plugins</code> folder
-        in Melon's data folder, then restart Melon. The data folder is
+        in Melon's data folder, then choose <strong>Rescan folder</strong> in Plugins. The data folder is
         <code>%LocalAppData%\Melon</code> on Windows and
         <code>~/.local/share/Melon</code> on Linux. MelonGUI and MelonCLI both
         have a button that opens it for you.
+      </p>
+      <p>
+        To update or remove a managed plugin, replace or delete its DLLs and
+        rescan. Melon keeps running, but rescanning stops and reloads plugins.
+        This does not release files that a plugin opens directly, including
+        native libraries. Managed plugin assemblies are loaded from streams, so
+        <code>Assembly.Location</code> is empty for them.
       </p>
       <p>
         Make sure the plugin was built for your version of Melon. A plugin built

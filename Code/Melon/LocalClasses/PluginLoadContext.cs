@@ -1,32 +1,36 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
-using System.Text;
-using System.Threading.Tasks;
+using Melon.Interface;
 
 namespace Melon.LocalClasses
 {
     public class PluginLoadContext : AssemblyLoadContext
     {
-        private AssemblyDependencyResolver _resolver;
+        private readonly string _pluginPath;
+        private readonly AssemblyDependencyResolver _resolver;
 
         public PluginLoadContext(string pluginPath) : base(isCollectible: true)
         {
-            _resolver = new AssemblyDependencyResolver(pluginPath);
+            _pluginPath = Path.GetFullPath(pluginPath);
+            _resolver = new AssemblyDependencyResolver(_pluginPath);
         }
 
-        protected override Assembly Load(AssemblyName assemblyName)
-        {
-            if (assemblyName.Name == typeof(Melon.Interface.IPlugin).Assembly.GetName().Name) return typeof(Melon.Interface.IPlugin).Assembly;
-            string assemblyPath = _resolver.ResolveAssemblyToPath(assemblyName);
-            if (assemblyPath != null)
-            {
-                return LoadFromAssemblyPath(assemblyPath);
-            }
+        internal Assembly LoadPlugin() => LoadUnlocked(_pluginPath);
 
-            return null;
+        private Assembly LoadUnlocked(string path)
+        {
+            // Loading from an assembly path keeps the DLL mapped (and locked) on Windows.
+            // LoadFromStream copies the PE image and only needs the file during this scan.
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return LoadFromStream(file);
+        }
+
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            var contract = typeof(IPlugin).Assembly;
+            if (assemblyName.Name == contract.GetName().Name) return contract;
+            string? assemblyPath = _resolver.ResolveAssemblyToPath(assemblyName);
+            return assemblyPath is null ? null : LoadUnlocked(assemblyPath);
         }
     }
 }

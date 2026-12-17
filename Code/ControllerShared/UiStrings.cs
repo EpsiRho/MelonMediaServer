@@ -64,6 +64,7 @@ internal static class UiStrings
         ["All plugins"]="Todos los complementos", ["Enabled"]="Activado", ["Disabled"]="Desactivado", ["Sort by"]="Ordenar por",
         ["Name"]="Nombre", ["Enabled first"]="Activados primero", ["Disabled first"]="Desactivados primero",
         ["Manage plugins"]="Administrar complementos", ["No plugins installed."]="No hay complementos instalados.",
+        ["Replace or remove plugin DLLs without stopping Melon, then rescan."]="Reemplaza o elimina archivos DLL de complementos sin detener Melon y vuelve a examinar la carpeta.",
         ["Plugin folder"]="Carpeta de complementos", ["Rescan folder"]="Examinar carpeta", ["Reload plugins"]="Recargar complementos",
         ["Offline"]="Sin conexión", ["Start Melon"]="Iniciar Melon", ["Where is Melon installed?"]="¿Dónde está instalado Melon?", ["Choose folder"]="Elegir carpeta",
         ["Melon's server wasn't found next to MelonGUI. Choose the folder Melon is installed in, the one with the Server folder inside it. You only need to do this once."]="No se encontró el servidor de Melon junto a MelonGUI. Elige la carpeta donde está instalado Melon, la que tiene la carpeta Server dentro. Solo hace falta una vez.",

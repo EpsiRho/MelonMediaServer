@@ -49,7 +49,8 @@ public sealed partial class MainWindow
         Section(page, "Manage plugins");
         page.Children.Add(Card(Stack(Row(Text(T("Plugin folder")), ButtonFor("Open folder", () => DesktopHost.OpenFolder(Path.Combine(status!.DataDirectory, "Plugins")))),
             Row(ButtonFor("Rescan folder", () => Command(nameof(IMelonAdministration.ReloadPlugins), new { rescan = true })),
-                ButtonFor("Reload plugins", () => Command(nameof(IMelonAdministration.ReloadPlugins), new { rescan = false }))))));
+                ButtonFor("Reload plugins", () => Command(nameof(IMelonAdministration.ReloadPlugins), new { rescan = false }))),
+            Text(T("Replace or remove plugin DLLs without stopping Melon, then rescan."), "CaptionTextBlockStyle"))));
     }
 
     private async Task PluginMenu(StackPanel page, PluginInfo plugin)
