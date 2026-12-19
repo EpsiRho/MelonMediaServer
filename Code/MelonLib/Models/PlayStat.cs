@@ -12,5 +12,19 @@
         public string Duration { get; set; }
         public string Type { get; set; }
         public DateTime LogDate { get; set; }
+        /// <summary>The Audio Lab effect it played with ("slowed-reverb", "vocal-split", ...), or null for none.</summary>
+        public string Effect { get; set; }
+
+        /// <summary>
+        /// A client's effect name as stored: lower case, null for none ("" or "off") and for anything that isn't a
+        /// plain effect id, so a stray value can't fill the stats.
+        /// </summary>
+        public static string NormalizeEffect(string effect)
+        {
+            var e = (effect ?? "").Trim().ToLowerInvariant();
+            if (e.Length == 0 || e == "off" || e.Length > 32) return null;
+            foreach (var c in e) if (!(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-')) return null;
+            return e;
+        }
     }
 }
