@@ -38,6 +38,8 @@ public static partial class StatsReports
     public sealed record Race(string[] Steps, RaceItem[] Tracks, RaceItem[] Albums, RaceItem[] Artists);
     public sealed record SeasonTop(string Season, int Year, string Start, double Minutes, Ranked? Track, Ranked? Album, Ranked? Artist);
     public sealed record DeviceShare(string Device, double Minutes, int Plays);
+    /// <summary>Plays with an Audio Lab effect on, by effect ("slowed-reverb", "vocal-split", ...).</summary>
+    public sealed record EffectShare(string Effect, double Minutes, int Plays);
     public sealed record SkipRow(string Id, string Name, string Subtitle, int Plays, int Skips);
 
     /// <summary>Days in a row a song was played. Active when it reaches the period's last day (or the day before).</summary>
@@ -49,7 +51,8 @@ public static partial class StatsReports
         DayRow[] Daily, double[] PrevDailyMinutes, double[] Hours, double[] Weekdays, SlotTop[] Slots,
         Ranked[] TopTracks, Ranked[] TopAlbums, Ranked[] TopArtists, Ranked[] TopGenres, NumberOne[] NumberOnes,
         Streaks Streaks, DecadeShare[] Decades, double? AverageYear, GenreRiver Genres, Race Race, SeasonTop[] Seasons,
-        DeviceShare[] Devices, SkipRow[] NeverSkipped, SkipRow[] MostSkipped, SongStreak[] SongStreaks);
+        DeviceShare[] Devices, SkipRow[] NeverSkipped, SkipRow[] MostSkipped, SongStreak[] SongStreaks,
+        EffectShare[] Effects);
 
     // MARK: period
 
@@ -121,6 +124,8 @@ public static partial class StatsReports
         public double Ms;
         public bool Skip;
         public string Device = "";
+        /// <summary>The Audio Lab effect it played with, "" for none.</summary>
+        public string Effect = "";
         public DateTime Utc;
         public DateTime Local;
         public double Minutes => Skip ? 0 : (Ms > 0 ? Ms / 60000.0 : 3.5);
@@ -178,7 +183,7 @@ public static partial class StatsReports
         var f = Builders<BsonDocument>.Filter;
         var filter = f.Eq("UserId", userId) & f.Gte("LogDate", fromUtc) & f.Lt("LogDate", toUtc) & f.In("Type", new[] { "Play", "Skip" });
         var proj = Builders<BsonDocument>.Projection.Include("TrackId").Include("AlbumId").Include("ArtistIds").Include("Genres")
-            .Include("Duration").Include("Type").Include("Device").Include("LogDate");
+            .Include("Duration").Include("Type").Include("Device").Include("Effect").Include("LogDate");
         var list = new List<Play>();
         foreach (var d in Db.GetCollection<BsonDocument>("Stats").Find(filter).Project(proj).Sort(Builders<BsonDocument>.Sort.Ascending("LogDate")).ToEnumerable())
         {
@@ -188,7 +193,7 @@ public static partial class StatsReports
             {
                 TrackId = Str(d, "TrackId"), AlbumId = Str(d, "AlbumId"), ArtistIds = Strs(d, "ArtistIds"),
                 Genres = Strs(d, "Genres").Select(g => g.Trim()).Where(g => g.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                Ms = Num(d, "Duration"), Skip = Str(d, "Type") == "Skip", Device = Str(d, "Device"), Utc = utc, Local = span.Local(utc)
+                Ms = Num(d, "Duration"), Skip = Str(d, "Type") == "Skip", Device = Str(d, "Device"), Effect = Str(d, "Effect"), Utc = utc, Local = span.Local(utc)
             });
         }
         return list;
@@ -502,6 +507,10 @@ public static partial class StatsReports
             .Select(g => new DeviceShare(g.Key, Math.Round(g.Sum(p => p.Minutes), 1), g.Count()))
             .OrderByDescending(d => d.Minutes).ToArray();
 
+        var effects = played.Where(p => p.Effect.Length > 0).GroupBy(p => p.Effect)
+            .Select(g => new EffectShare(g.Key, Math.Round(g.Sum(p => p.Minutes), 1), g.Count()))
+            .OrderByDescending(e => e.Plays).ThenBy(e => e.Effect, StringComparer.Ordinal).ToArray();
+
         var trackTally = curCounts[Kind.Track];
         SkipRow Row(KeyValuePair<string, Tally> kv) { var (n, s) = names.Name(kv.Key, 0); return new SkipRow(kv.Key, n, s, kv.Value.Plays, kv.Value.Skips); }
         var never = trackTally.Where(kv => kv.Value.Plays >= 3 && kv.Value.Skips == 0).OrderByDescending(kv => kv.Value.Plays).ThenBy(kv => kv.Key).Take(20).Select(Row).ToArray();
@@ -516,7 +525,7 @@ public static partial class StatsReports
             week.Select(v => Math.Round(v, 1)).ToArray(), slots,
             Top(Kind.Track, 50), Top(Kind.Album, 50), Top(Kind.Artist, 50), Top(Kind.Genre, 20), ones.ToArray(),
             streaks, decades, avgYear, River(played, span), RaceOf(played, span, race, names), seasonTops,
-            devices, never, skipped, SongStreaksOf(played, span, names));
+            devices, never, skipped, SongStreaksOf(played, span, names), effects);
     }
 
     /// <summary>Each song's latest run of 3+ days in a row this period: the ones still going first, then the longest.</summary>
