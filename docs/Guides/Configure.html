@@ -35,6 +35,7 @@
         </li>
         <li><strong>Artwork:</strong> where Melon gets artist pictures and banners from, in what order, and their API keys. See <a href="/Architecture/Artwork.html">Artwork</a>.</li>
         <li><strong>Visuals:</strong> the default format for the visualizer data clients can ask for, limits on what they can ask for, and the cache.</li>
+        <li><strong>Volume leveling:</strong> Melon measures how loud each song is so apps can play them at an even volume. The audio itself is never changed. Turn it off, choose whether the whole library is measured in the background or only songs apps ask about, set how many songs are measured at once (1 by default), or have everything measured again.</li>
       </ul>
 
       <h2 id="database">Database</h2>
@@ -43,7 +44,7 @@
         <li><strong>Backups:</strong> back up the database to <code>Exports/DbBackups</code> in Melon's data folder, or load one back. Backups are quick even with a big library.</li>
         <li><strong>Transfer:</strong> import playlists and collections (m3u, pls, or xml), or export one.</li>
         <li><strong>Queue cleanup:</strong> queues are deleted after this many hours (48 by default) unless they're favorited. Set it to -1 to keep them forever.</li>
-        <li><strong>Deletion wait:</strong> how long deleted tracks wait before their files are deleted (30 minutes by default). In the Windows controller, open <strong>Database → Recently deleted → View tracks</strong>, select the tracks, and choose <strong>Restore selected</strong>. Tracks that Melon has already purged cannot be restored here. See <a href="/api/ManageAlbumsArtists.html#deleting">Deleting</a>.</li>
+        <li><strong>Deletion wait:</strong> how long deleted tracks wait before their files are deleted (30 minutes by default). In the Windows controller, open <strong>Database → Recently deleted → View tracks</strong>, select the tracks, and choose <strong>Restore selected</strong>. In the terminal controller, open <strong>Database → Recently deleted</strong> and pick a track, or <strong>Restore all</strong>. Tracks that Melon has already purged cannot be restored here. See <a href="/api/ManageAlbumsArtists.html#deleting">Deleting</a>.</li>
         <li>
           <strong>Reset database:</strong> wipes everything except user accounts.
           Plays, ratings, playlists and so on are all gone after this, so make a

@@ -56,6 +56,13 @@ internal sealed partial class Controller
         }
         var visuals = await Read<VisualsStatus>(nameof(Admin.GetVisuals));
         page.Items.Add(Setting("Visualizations", visuals.Settings.Enabled ? VisualSummary(visuals.Settings.Defaults) : T("Off"), VisualsSettings));
+        try
+        {
+            var loudness = await Read<LoudnessStatus>(nameof(Admin.GetLoudness));
+            page.Items.Add(Setting("Volume leveling", !loudness.Enabled ? T("Off")
+                : $"{loudness.Measured:N0} / {loudness.Tracks:N0} {T("songs measured")}", LoudnessSettings));
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "Unknown method.") { }
     }
     private static string Summary(string[] values) => values.Length == 0 ? "—" : string.Join(" ", values.Select(v => v.Trim().Length == 0 ? "·" : v.Trim()));
     private async Task Scan(bool skip)
@@ -131,6 +138,7 @@ internal sealed partial class Controller
             await Write(nameof(Admin.SetDeletionGraceMinutes), new { minutes });
         }));
         if (!s.DatabaseConnected) return;
+        if (!s.SetupRequired) page.Items.Add(Action("Recently deleted", DeletedTracks));
         page.Items.Add(Entry.Header(T("Transfer")));
         page.Items.Add(Action("Import playlists and collections", Import));
         page.Items.Add(Action("Export playlist or collection", Export));

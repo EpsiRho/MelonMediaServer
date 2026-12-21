@@ -1,3 +1,4 @@
+using Melon.Interface;
 using Melon.Models;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
@@ -47,8 +48,6 @@ internal sealed class LoudnessConfig
 /// <summary>What a client gets for one track.</summary>
 public sealed record LoudnessInfo(string Id, double? Lufs, double Peak, double? AlbumLufs, double? AlbumPeak, bool AlbumComplete,
     double? TrackGain, double? AlbumGain);
-
-public sealed record LoudnessStatus(bool Enabled, bool Background, int Workers, long Measured, long Tracks, int Queued, int Running, string? Current);
 
 /// <summary>
 /// Volume leveling, server side: measures each song's loudness once (BS.1770, see <see cref="LoudnessMeter"/>) and
