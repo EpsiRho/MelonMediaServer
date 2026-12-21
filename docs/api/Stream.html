@@ -90,6 +90,18 @@
             <td>Admin, User</td>
           </tr>
           <tr>
+            <td><code>/api/stream/repeat-external</code></td>
+            <td>POST</td>
+            <td>Set the repeat mode on an external device.</td>
+            <td>Admin, User</td>
+          </tr>
+          <tr>
+            <td><code>/api/stream/effect-external</code></td>
+            <td>POST</td>
+            <td>Set the Audio Lab effect on an external device.</td>
+            <td>Admin, User</td>
+          </tr>
+          <tr>
             <td><code>/api/stream/state-external</code></td>
             <td>GET</td>
             <td>The last playback state an external device reported.</td>
@@ -145,10 +157,13 @@
       <ul>
         <li><code>SET DEVICE:&lt;name&gt;</code>: names this device so controllers can find it.</li>
         <li><code>SET PUBLIC:true|false</code>: lets other users control it.</li>
-        <li><code>SET FEATURES:paused,seek</code>: the newer commands it handles. The server answers <code>FEATURES:&lt;list&gt;</code>.
+        <li><code>SET FEATURES:paused,seek,repeat,effect</code>: the newer commands it handles. The server answers <code>FEATURES:&lt;list&gt;</code>.
           Without it, a device only gets the original commands.</li>
         <li><code>SET STATE:&lt;json&gt;</code>: its playback state, passed on to watching controllers as <code>DEVICE STATE:&lt;json&gt;</code>
-          and kept for <code>state-external</code>. Send it when something changes, and only while <code>WATCHERS</code> is above 0.</li>
+          and kept for <code>state-external</code>. Send it when something changes, and only while <code>WATCHERS</code> is above 0.
+          Controllers get it with <code>"Device"</code> set to the device's name, so they can tell whose report it is.
+          A device with <code>repeat</code> adds <code>"Repeat":"off|all|one"</code>; one with <code>effect</code> adds
+          <code>"Effect":{...}</code>, the effect it plays in the form <code>SET EFFECT</code> takes.</li>
         <li><code>SET QUEUE:&lt;id&gt;</code>, <code>GET QUEUE</code>, <code>PONG</code>.</li>
       </ul>
       <p><strong>A device receives</strong>:</p>
@@ -156,6 +171,9 @@
         <li><code>PLAY QUEUE:&lt;id&gt;</code>, <code>SKIP</code>, <code>REWIND</code>, <code>VOLUME:&lt;0-100&gt;</code>, <code>PAUSE</code> (toggle).</li>
         <li><code>SET PAUSED:true|false</code>: pause or play; does nothing if it's already in that state. Only with <code>paused</code>.</li>
         <li><code>SEEK:&lt;ms&gt;</code>: jump to a position in the current track. Only with <code>seek</code>.</li>
+        <li><code>SET REPEAT:off|all|one</code>: set its repeat mode. Only with <code>repeat</code>.</li>
+        <li><code>SET EFFECT:&lt;json&gt;</code>: play with this Audio Lab effect, e.g. <code>{"effect":"nightcore","speedPercent":20}</code>
+          or <code>{"effect":"off"}</code>; the keys are track-transcode's. Only with <code>effect</code>.</li>
         <li><code>WATCHERS:&lt;count&gt;</code>: how many controllers are watching it.</li>
         <li><code>UPDATE QUEUE</code>, <code>UPDATE CURRENT</code>, <code>PING</code>.</li>
       </ul>
@@ -328,6 +346,71 @@
       </ul>
       <p><strong>Example Request</strong>:</p>
       <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">GET</span> <span class="hljs-string">"https://your-api-url.com/api/stream/seek-external?deviceName=Speaker&amp;position=90000"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
+        </code></pre>
+      <hr />
+      <h3 id="repeat-on-external-device">Repeat on External Device</h3>
+      <p>Sets the device's repeat mode by sending <code>SET REPEAT:&lt;mode&gt;</code>. It sets the mode rather than cycling it, so a retry can't step twice. Only devices that announced <code>repeat</code> get it. The device's next state report says the mode it applied.</p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li>
+          <strong>Endpoint</strong>: <code>/api/stream/repeat-external</code>
+        </li>
+        <li><strong>Method</strong>: <code>POST</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li>
+          <strong>deviceName</strong> (string, required): The name of the external device.
+        </li>
+        <li>
+          <strong>mode</strong> (string, required): <code>off</code>, <code>all</code> or <code>one</code>.
+        </li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: Request sent.</li>
+        <li><strong>400 Bad Request</strong>: If the mode isn't one of the three.</li>
+        <li><strong>404 Not Found</strong>: If the device is not found.</li>
+        <li><strong>409 Conflict</strong>: If the device didn't announce <code>repeat</code>.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">POST</span> <span class="hljs-string">"https://your-api-url.com/api/stream/repeat-external?deviceName=Speaker&amp;mode=one"</span> \
+             -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
+        </code></pre>
+      <hr />
+      <h3 id="effect-on-external-device">Effect on External Device</h3>
+      <p>Sets the device's Audio Lab effect by sending <code>SET EFFECT:&lt;json&gt;</code>. The effect and its controls are the ones <code>/api/download/track-transcode</code> takes, checked the same way, so a device is never sent an effect this server can't play. Only devices that announced <code>effect</code> get it. The device's next state report says the effect it applied.</p>
+      <p><strong>Details</strong>:</p>
+      <ul>
+        <li>
+          <strong>Endpoint</strong>: <code>/api/stream/effect-external</code>
+        </li>
+        <li><strong>Method</strong>: <code>POST</code></li>
+        <li><strong>Authorization</strong>: JWT (Roles: Admin, User)</li>
+      </ul>
+      <p><strong>Parameters</strong>:</p>
+      <ul>
+        <li>
+          <strong>deviceName</strong> (string, required): The name of the external device.
+        </li>
+        <li>
+          <strong>effect</strong> (string, required): <code>off</code>, <code>nightcore</code>, <code>slowed-reverb</code>, <code>8d</code>, <code>bass-boost</code> or <code>other-room</code>.
+        </li>
+        <li>
+          <strong>speedPercent</strong>, <strong>reverbPercent</strong>, <strong>rotationSeconds</strong>, <strong>depthPercent</strong>, <strong>bassDb</strong>, <strong>distancePercent</strong> (int, optional): the effect's controls, with the same ranges as track-transcode. Send only the ones the effect uses.
+        </li>
+      </ul>
+      <p><strong>Responses</strong>:</p>
+      <ul>
+        <li><strong>200 OK</strong>: Request sent.</li>
+        <li><strong>400 Bad Request</strong>: If the effect or a control is invalid.</li>
+        <li><strong>404 Not Found</strong>: If the device is not found.</li>
+        <li><strong>409 Conflict</strong>: If the device didn't announce <code>effect</code>.</li>
+      </ul>
+      <p><strong>Example Request</strong>:</p>
+      <pre><code class="lang-bash"><span class="hljs-symbol">curl</span> -X <span class="hljs-meta">POST</span> <span class="hljs-string">"https://your-api-url.com/api/stream/effect-external?deviceName=Speaker&amp;effect=slowed-reverb&amp;speedPercent=15&amp;reverbPercent=25"</span> \
              -H <span class="hljs-string">"Authorization: Bearer &lt;JWT-token&gt;"</span>
         </code></pre>
       <hr />

@@ -175,6 +175,100 @@ namespace MelonWebApi.Controllers
         }
 
         /// <summary>
+        /// Sets a device's repeat mode ("SET REPEAT:off|all|one"). Sets it outright rather than cycling, so a retried
+        /// request can't step twice. Only devices that sent "SET FEATURES:repeat" get it; others answer 409. The device
+        /// reports the mode it applied in its state ("Repeat"), which is what a controller should show.
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpPost("repeat-external")]
+        public ObjectResult SetDeviceRepeat(string deviceName, string mode)
+        {
+            var curId = CurrentUserId();
+            var args = new WebApiEventArgs("api/stream/repeat-external", curId, new Dictionary<string, object>()
+            {
+                { "deviceName", deviceName },
+                { "mode", mode }
+            });
+
+            var normalized = mode?.Trim().ToLowerInvariant();
+            if (normalized is not ("off" or "all" or "one"))
+            {
+                args.SendEvent("Invalid repeat mode", 400, Program.mWebApi);
+                return new ObjectResult("Mode must be off, all or one") { StatusCode = 400 };
+            }
+            var wss = StreamManager.GetDevice(deviceName, curId);
+            if (wss == null)
+            {
+                args.SendEvent("Device Not Found", 404, Program.mWebApi);
+                return new ObjectResult("Device Not Found") { StatusCode = 404 };
+            }
+            if (!wss.Features.Contains("repeat"))
+            {
+                args.SendEvent("Device does not support repeat", 409, Program.mWebApi);
+                return new ObjectResult("Device does not support repeat") { StatusCode = 409 };
+            }
+            StreamManager.WriteToSocket(wss.Socket, $"SET REPEAT:{normalized}");
+            args.SendEvent("Sent repeat to external device", 200, Program.mWebApi);
+            return new ObjectResult("Request Sent") { StatusCode = 200 };
+        }
+
+        /// <summary>
+        /// Sets a device's Audio Lab effect: "SET EFFECT:{json}", the same effect and controls api/download/track-transcode
+        /// takes (e.g. {"effect":"slowed-reverb","speedPercent":15,"reverbPercent":25}; "off" turns it off). Checked
+        /// like a transcode request, so a device is never told to play something this server can't render. Only devices
+        /// that sent "SET FEATURES:effect" get it; others answer 409. The device reports the effect it applied ("Effect").
+        /// </summary>
+        [Authorize(Roles = "Admin,User")]
+        [HttpPost("effect-external")]
+        public ObjectResult SetDeviceEffect(string deviceName, string effect, int? speedPercent = null, int? reverbPercent = null,
+            int? rotationSeconds = null, int? depthPercent = null, int? bassDb = null, int? distancePercent = null)
+        {
+            var curId = CurrentUserId();
+            var args = new WebApiEventArgs("api/stream/effect-external", curId, new Dictionary<string, object>()
+            {
+                { "deviceName", deviceName },
+                { "effect", effect },
+                { "speedPercent", speedPercent },
+                { "reverbPercent", reverbPercent },
+                { "rotationSeconds", rotationSeconds },
+                { "depthPercent", depthPercent },
+                { "bassDb", bassDb },
+                { "distancePercent", distancePercent }
+            });
+
+            var name = effect?.Trim().ToLowerInvariant();
+            if (name is null or "" or "none") name = "off";
+            bool off = name == "off";
+            if (!MelonWebApi.Services.PlaybackEffect.TryParse(off ? null : name, speedPercent, reverbPercent, out _,
+                    rotationSeconds, depthPercent, bassDb, distancePercent))
+            {
+                args.SendEvent("Invalid effect", 400, Program.mWebApi);
+                return new ObjectResult("Invalid effect or parameters. Use off, nightcore, slowed-reverb, 8d, bass-boost or other-room with only its supported controls.") { StatusCode = 400 };
+            }
+            var wss = StreamManager.GetDevice(deviceName, curId);
+            if (wss == null)
+            {
+                args.SendEvent("Device Not Found", 404, Program.mWebApi);
+                return new ObjectResult("Device Not Found") { StatusCode = 404 };
+            }
+            if (!wss.Features.Contains("effect"))
+            {
+                args.SendEvent("Device does not support effects", 409, Program.mWebApi);
+                return new ObjectResult("Device does not support effects") { StatusCode = 409 };
+            }
+            var command = new System.Text.Json.Nodes.JsonObject { ["effect"] = name };
+            if (speedPercent != null) command["speedPercent"] = speedPercent;
+            if (reverbPercent != null) command["reverbPercent"] = reverbPercent;
+            if (rotationSeconds != null) command["rotationSeconds"] = rotationSeconds;
+            if (depthPercent != null) command["depthPercent"] = depthPercent;
+            if (bassDb != null) command["bassDb"] = bassDb;
+            if (distancePercent != null) command["distancePercent"] = distancePercent;
+            StreamManager.WriteToSocket(wss.Socket, "SET EFFECT:" + command.ToJsonString());
+            args.SendEvent("Sent effect to external device", 200, Program.mWebApi);
+            return new ObjectResult("Request Sent") { StatusCode = 200 };
+        }
+
+        /// <summary>
         /// The last playback state a device reported (its own "SET STATE:" JSON, untouched), when it arrived, its queue
         /// and which extra commands it supports. For live updates, watch it over the socket ("WATCH DEVICE:name")
         /// instead of polling this.
