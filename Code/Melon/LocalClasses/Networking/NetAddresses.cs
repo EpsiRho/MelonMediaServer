@@ -99,7 +99,7 @@ public static class NetAddresses
         catch (NetworkInformationException) { return []; }
     }
 
-    /// <summary>Global IPv6 addresses on interfaces with an IPv6 gateway, stable ones first (privacy addresses change daily).</summary>
+    /// <summary>Global IPv6 addresses on interfaces with an IPv6 gateway, stable preferred ones first (privacy/deprecated addresses excluded).</summary>
     public static IPAddress[] GlobalIPv6()
     {
         try
@@ -107,13 +107,28 @@ public static class NetAddresses
             return Up().Where(n => !IsTailscale(n))
                 .Where(n => n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetworkV6))
                 .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-                .Where(u => IsGlobal6(u.Address))
+                .Where(u => IsGlobal6(u.Address) && IsPreferred(u))
                 // Stable addresses first: manual / DHCPv6 / EUI-64, then the longest-lived. Temporary privacy addresses change daily.
                 .OrderBy(u => Stability(u))
                 .ThenByDescending(u => Lifetime(u))
                 .Select(u => u.Address).Distinct().ToArray();
         }
         catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException) { return []; }
+    }
+
+    private static bool IsPreferred(UnicastIPAddressInformation u)
+    {
+        try
+        {
+            if (u.DuplicateAddressDetectionState is not DuplicateAddressDetectionState.Preferred) return false;
+        }
+        catch (PlatformNotSupportedException) { }
+        try
+        {
+            if (u.AddressPreferredLifetime == 0) return false;
+        }
+        catch (PlatformNotSupportedException) { }
+        return true;
     }
 
     private static int Stability(UnicastIPAddressInformation u)
@@ -176,6 +191,58 @@ public static class NetAddresses
             return entry.HostName.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase) ? entry.HostName.TrimEnd('.') : null;
         }
         catch (Exception ex) when (ex is SocketException or TimeoutException or ArgumentException) { return null; }
+    }
+
+    /// <summary>
+    /// On Windows, checks read-only whether an enabled inbound Windows Firewall Block rule on the Tailscale interface
+    /// blocks incoming TCP traffic on <paramref name="port"/>. Returns the blocking rule's name, or null if none found.
+    /// Never modifies the firewall: the rule may exist intentionally.
+    /// </summary>
+    public static string? TailscaleFirewallBlockRule(int port)
+    {
+        if (!OperatingSystem.IsWindows() || port <= 0) return null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
+            if (type == null) return null;
+            dynamic? policy = Activator.CreateInstance(type);
+            if (policy == null) return null;
+            foreach (dynamic rule in policy.Rules)
+            {
+                if (!(bool)rule.Enabled) continue;
+                // Direction: 1 = Inbound; Action: 0 = Block; Protocol: 6 = TCP, 256 = Any.
+                if ((int)rule.Direction != 1 || (int)rule.Action != 0) continue;
+                int proto = (int)rule.Protocol;
+                if (proto != 6 && proto != 256) continue;
+                string? app = rule.ApplicationName as string;
+                if (!string.IsNullOrEmpty(app) && !app.EndsWith("MelonWebApi.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                if (rule.Interfaces is not object[] ifaces || !ifaces.Any(i => string.Equals(i?.ToString(), "Tailscale", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                if (PortMatchesFilter(rule.LocalPorts as string, port))
+                    return rule.Name as string ?? "Windows Firewall";
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private static bool PortMatchesFilter(string? filter, int port)
+    {
+        if (string.IsNullOrWhiteSpace(filter) || filter.Trim() == "*") return true;
+        foreach (var part in filter.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part == "*") return true;
+            var dash = part.IndexOf('-');
+            if (dash < 0)
+            {
+                if (int.TryParse(part, out int p) && p == port) return true;
+            }
+            else if (int.TryParse(part[..dash], out int lo) && int.TryParse(part[(dash + 1)..], out int hi) && port >= lo && port <= hi)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>"https://192.168.1.2:14525" / "https://[2601::1]:14525".</summary>
