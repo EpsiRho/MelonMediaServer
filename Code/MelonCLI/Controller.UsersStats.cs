@@ -33,8 +33,16 @@ internal sealed partial class Controller
         {
             page.Items.Add(new Entry(user.Username, async () =>
             {
-                if (await Choose(user.Username, ["Reset code", "Delete user"]) == "Reset code")
+                var choice = await Choose(user.Username, ["Reset code", "Account type", "Delete user"]);
+                if (choice == "Reset code")
                     await Code(await Read<AccessCode>(nameof(Admin.CreatePasswordReset), new { userId = user.Id }), user.Username);
+                else if (choice == "Account type")
+                {
+                    var type = await Choose("Account type", ["User", "Admin"], current: user.Role);
+                    if (type == user.Role) return;
+                    await Write(nameof(Admin.SetUserType), new { userId = user.Id, type });
+                    Say(T("Saved."));
+                }
                 else
                 {
                     await Confirm("Delete user?", user.Username + "\n" + T("Listening stats are kept. You can prune them separately in Stats."), true);

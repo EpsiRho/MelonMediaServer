@@ -72,6 +72,14 @@ public record VisualsSettings(bool Enabled, VisualFormat Defaults, VisualLimits 
 /// <param name="Running">Tracks being analysed right now.</param>
 public record VisualsStatus(VisualsSettings Settings, long CacheBytes, int CacheFiles, int Running);
 
+/// <summary>Volume leveling: whether clients get loudness numbers, and how the library is measured.</summary>
+/// <param name="Background">Measure the whole library in the background, not only the songs clients ask about.</param>
+/// <param name="Workers">Songs measured at once, 1–8.</param>
+/// <param name="Measured">Songs with a current measurement.</param>
+/// <param name="Queued">Songs waiting to be measured.</param>
+/// <param name="Current">The song being measured right now, if any.</param>
+public sealed record LoudnessStatus(bool Enabled, bool Background, int Workers, long Measured, long Tracks, int Queued, int Running, string? Current);
+
 /// <summary>One address clients can try. <paramref name="Kind"/> is lan, lan6, mdns, public, public6, tailscale or custom.</summary>
 /// <param name="LastWorkedUtc">For internet addresses: the last time an app reached Melon this way from outside (null = not yet).
 /// Apps try every address at once, so one that doesn't work costs nothing; this only helps them pick the likeliest first.</param>
@@ -244,6 +252,12 @@ public interface IMelonAdministration
     void SetVisualsCache(int megabytes, int maxConcurrentJobs);
     /// <summary>Deletes every cached visualization file. Returns the bytes freed.</summary>
     long ClearVisualsCache();
+    /// <summary>Volume leveling settings and how much of the library is measured.</summary>
+    LoudnessStatus GetLoudness();
+    /// <summary>Changes volume leveling. Null leaves a value as it is. Workers is 1–8.</summary>
+    LoudnessStatus SetLoudness(bool? enabled = null, bool? background = null, int? workers = null);
+    /// <summary>Forgets every loudness measurement so the library is measured again.</summary>
+    LoudnessStatus ResetLoudness();
     /// <summary>The newest release on <paramref name="branch"/>, or on this server's branch when null.</summary>
     Task<ReleaseInfo> CheckForUpdates(string? branch = null);
     /// <summary>

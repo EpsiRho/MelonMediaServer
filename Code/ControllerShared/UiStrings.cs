@@ -139,7 +139,28 @@ internal static class UiStrings
         ["Allow stereo"]="Permitir estéreo", ["Cache size"]="Tamaño de la caché", ["Cache size (MB)"]="Tamaño de la caché (MB)", ["Tracks analysed at once"]="Canciones analizadas a la vez",
         ["Each track being analysed uses several CPU cores for a second or two. Lower this on small servers."]="Cada canción en análisis usa varios núcleos durante uno o dos segundos. Redúcelo en servidores pequeños.",
         ["Clear cache"]="Vaciar caché", ["Visualizations are made again the next time clients ask for them."]="Las visualizaciones se vuelven a crear la próxima vez que los clientes las pidan.",
-        ["Cache cleared."]="Caché vaciada.", ["Enter a number from"]="Introduce un número de", ["to"]="a", ["minimum"]="mínimo", ["maximum"]="máximo"
+        ["Cache cleared."]="Caché vaciada.", ["Enter a number from"]="Introduce un número de", ["to"]="a", ["minimum"]="mínimo", ["maximum"]="máximo",
+
+        // Volume leveling
+        ["Volume leveling"]="Nivelación de volumen", ["Measure the whole library"]="Medir toda la biblioteca",
+        ["Melon measures how loud each song is so apps can play them at an even volume. The audio itself is never changed."]="Melon mide el volumen de cada canción para que las aplicaciones las reproduzcan a un volumen uniforme. El audio nunca se modifica.",
+        ["When off, songs are only measured when an app asks about them."]="Si está desactivado, las canciones solo se miden cuando una aplicación las pide.",
+        ["songs measured"]="canciones medidas", ["Songs measured at once"]="Canciones medidas a la vez", ["waiting"]="en espera",
+        ["Measured"]="Medidas", ["Waiting"]="En espera", ["Measuring"]="Midiendo", ["Measurements"]="Mediciones",
+        ["Measure again"]="Volver a medir", ["Measurements cleared."]="Mediciones borradas.",
+        ["Each song being measured is decoded in full. Lower this on small servers."]="Cada canción que se mide se decodifica entera. Redúcelo en servidores pequeños.",
+        ["Every song's loudness is forgotten and measured again."]="Se olvida el volumen de cada canción y se vuelve a medir.",
+
+        // Recently deleted
+        ["Recently deleted"]="Eliminados recientemente", ["View tracks"]="Ver canciones", ["Deleted tracks"]="Canciones eliminadas",
+        ["Restore tracks before Melon removes their files."]="Restaura canciones antes de que Melon elimine sus archivos.",
+        ["No tracks waiting for deletion."]="No hay canciones pendientes de eliminar.", ["Untitled track"]="Canción sin título",
+        ["Restore selected"]="Restaurar selección", ["Restore all"]="Restaurar todo", ["tracks"]="canciones",
+        ["Previous"]="Anterior", ["Next"]="Siguiente", ["{0}–{1} of {2}"]="{0}–{1} de {2}",
+        ["Scheduled removal: {0:g}"]="Eliminación prevista: {0:g}", ["File removal due."]="Eliminación del archivo pendiente.",
+        ["File removal failed"]="No se pudo eliminar el archivo",
+        ["File removal failed; still waiting for deletion."]="No se pudo eliminar el archivo; sigue pendiente de eliminar.",
+        ["Update the Melon server to manage deleted tracks here."]="Actualiza el servidor de Melon para gestionar aquí las canciones eliminadas."
     };
     internal static string Get(string language, string key) =>
         language.Split('-')[0].Equals("ES", StringComparison.OrdinalIgnoreCase) && Spanish.TryGetValue(key, out var text) ? text : key;

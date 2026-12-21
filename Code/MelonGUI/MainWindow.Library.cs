@@ -85,6 +85,7 @@ public sealed partial class MainWindow
 
         if (status.DatabaseConnected) await ArtworkSection(page);
         await VisualsSection(page);
+        await LoudnessSection(page);
     }
 
     private async Task Scan(bool skip)
