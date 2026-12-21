@@ -141,7 +141,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin,User")]
         [HttpPost("log-play")]
-        public ObjectResult LogPlay(string id, string device = "", string dateTime = "")
+        public ObjectResult LogPlay(string id, string device = "", string dateTime = "", string effect = "")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -150,7 +150,8 @@ namespace MelonWebApi.Controllers
                 {
                     { "id", id },
                     { "device", device },
-                    { "dateTime", dateTime }
+                    { "dateTime", dateTime },
+                    { "effect", effect }
                 });
 
             var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
@@ -260,6 +261,7 @@ namespace MelonWebApi.Controllers
                    select a._id,
             ];
             stat.Device = device;
+            stat.Effect = PlayStat.NormalizeEffect(effect);
             stat.UserId = user._id;
             if(dateTime != "")
             {
@@ -287,7 +289,7 @@ namespace MelonWebApi.Controllers
         }
         [Authorize(Roles = "Admin,User")]
         [HttpPost("log-skip")]
-        public ObjectResult LogSkip(string id, string device = "", string dateTime = "")
+        public ObjectResult LogSkip(string id, string device = "", string dateTime = "", string effect = "")
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -296,7 +298,8 @@ namespace MelonWebApi.Controllers
                 {
                     { "id", id },
                     { "device", device },
-                    { "dateTime", dateTime }
+                    { "dateTime", dateTime },
+                    { "effect", effect }
                 });
 
             var mongoClient = new MongoClient(StateManager.MelonSettings.MongoDbConnectionString);
@@ -406,6 +409,7 @@ namespace MelonWebApi.Controllers
                    select a._id,
             ];
             stat.Device = device;
+            stat.Effect = PlayStat.NormalizeEffect(effect);
             stat.UserId = user._id;
             if (dateTime != "")
             {
