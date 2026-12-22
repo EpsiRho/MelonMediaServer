@@ -199,7 +199,13 @@ public sealed partial class MainWindow
         var state = Text(T(NetworkText.State(r)), "BodyStrongTextBlockStyle");
         if (r.State == "Problem") state.Foreground = Resource("SystemFillColorCautionBrush");
         var body = Stack(state, Caption(T(NetworkText.Line(r))));
-        if (r.Detail != null) body.Children.Add(Text(T(r.Detail)));
+        if (r.Detail != null)
+        {
+            var detail = Text(T(r.Detail));
+            if (r.State == "Problem" || r.Detail.Contains("Windows Firewall", StringComparison.OrdinalIgnoreCase))
+                detail.Foreground = Resource("SystemFillColorCautionBrush");
+            body.Children.Add(detail);
+        }
         body.Children.Add(Caption(T(NetworkText.LastOutside(r))));
         body.Children.Add(Across(
             ButtonFor("Change", RemoteAccessWizard, refresh: true),

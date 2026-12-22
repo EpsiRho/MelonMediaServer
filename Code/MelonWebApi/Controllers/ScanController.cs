@@ -47,7 +47,7 @@ namespace MelonWebApi.Controllers
 
         [Authorize(Roles = "Admin")]
         [HttpGet("progress")]
-        public ObjectResult GetScanProgress()
+        public IActionResult GetScanProgress()
         {
             var curId = ((ClaimsIdentity)User.Identity).Claims
                       .Where(c => c.Type == ClaimTypes.UserData)
@@ -58,7 +58,7 @@ namespace MelonWebApi.Controllers
             if (!status.Scanning)
             {
                 args.SendEvent("Scanner is not running", 204, Program.mWebApi);
-                return new ObjectResult("Scanner is not running") { StatusCode = 204 };
+                return NoContent();
             }
             var progress = status.Scan;
             args.SendEvent("Scanner progress sent", 200, Program.mWebApi);

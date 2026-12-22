@@ -190,13 +190,21 @@ public static class RemoteAccessService
                 if (mapped is { } old) { await PortMapper.Unmap(old.Internal, old.External); mapped = null; }
                 publicV6 = null;
             }
+            string? tailscaleBlock = NetAddresses.Tailscale() != null ? NetAddresses.TailscaleFirewallBlockRule(s.HttpsPort) : null;
             if (ra.Method == "Tailscale" && NetAddresses.Tailscale() == null) problem = "Tailscale isn't connected on this computer.";
+            else if (ra.Method == "Tailscale" && tailscaleBlock != null)
+                problem = $"Windows Firewall rule \"{tailscaleBlock}\" is blocking TCP port {s.HttpsPort} on the Tailscale interface. Allow port {s.HttpsPort} in that rule to reach Melon over Tailscale.";
             if (ra.Method == "ReverseProxy" && string.IsNullOrWhiteSpace(ra.PublicUrl)) problem = "No public address is set for the reverse proxy.";
 
             bool pkarr = false;
             if (ra.PublishPkarr) pkarr = await PublishPkarr(s, token);
 
-            bool reachable = ra.Method != "Automatic" || routerPort || publicV6 != null || !ra.OpenRouterPort && publicV4 != null;
+            bool reachable = ra.Method switch
+            {
+                "Tailscale" => NetAddresses.Tailscale() != null && tailscaleBlock == null,
+                "ReverseProxy" => !string.IsNullOrWhiteSpace(ra.PublicUrl),
+                _ => routerPort || publicV6 != null || !ra.OpenRouterPort && publicV4 != null,
+            };
             string state; string? detail;
             DateTime? outside; lock (Gate) outside = lastOutsideUtc;
             if (!reachable) { state = "Problem"; detail = problem ?? "Melon couldn't find a way in from outside."; }
@@ -207,6 +215,11 @@ public static class RemoteAccessService
                 detail = problem ?? "To check it works, open Galia or Watermelon away from home, or on mobile data with Wi-Fi off.";
                 if (problem == null && publicV6 != null && !routerPort)
                     detail += $" Most routers block incoming IPv6 until you allow it: if phones can't connect, allow TCP port {s.HttpsPort} to this computer in the router's IPv6 firewall.";
+            }
+            if (tailscaleBlock != null && ra.Method != "Tailscale")
+            {
+                var tsNote = $"Tailscale is running, but Windows Firewall rule \"{tailscaleBlock}\" blocks TCP port {s.HttpsPort} on the Tailscale interface, so Tailscale connections won't work until that port is allowed.";
+                detail = string.IsNullOrEmpty(detail) ? tsNote : detail + " " + tsNote;
             }
             string? address = ra.Method switch
             {

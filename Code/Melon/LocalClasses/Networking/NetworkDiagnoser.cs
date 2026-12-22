@@ -43,6 +43,10 @@ public static partial class NetworkDiagnoser
 
         var tailscale = NetAddresses.Tailscale();
         var tailscaleName = tailscale != null ? await NetAddresses.TailscaleName(tailscale, token) : null;
+        int httpsPort = StateManager.MelonSettings?.HttpsPort is > 0 and <= 65535 ? StateManager.MelonSettings.HttpsPort : 14525;
+        var tailscaleBlock = tailscale != null ? NetAddresses.TailscaleFirewallBlockRule(httpsPort) : null;
+        if (tailscaleBlock != null)
+            notes.Add($"Tailscale is running, but Windows Firewall rule \"{tailscaleBlock}\" is blocking incoming TCP port {httpsPort} on the Tailscale interface. Melon won't be reachable over Tailscale until that port is allowed.");
 
         var r = new List<NetworkRecommendation>();
         if (cgnat)
@@ -69,7 +73,9 @@ public static partial class NetworkDiagnoser
 
         bool noWayIn = cgnat && !v6Works;
         r.Add(tailscale != null
-            ? new("Tailscale", noWayIn ? "Recommended" : "Optional", "Tailscale is running on this computer" + (noWayIn ? " and works on this network when nothing else does." : "."))
+            ? tailscaleBlock != null
+                ? new("Tailscale", noWayIn ? "Recommended" : "Optional", $"Tailscale is running, but Windows Firewall rule \"{tailscaleBlock}\" blocks TCP port {httpsPort} on the Tailscale interface. Allow port {httpsPort} in that rule if you want Melon reachable over Tailscale.")
+                : new("Tailscale", noWayIn ? "Recommended" : "Optional", "Tailscale is running on this computer" + (noWayIn ? " and works on this network when nothing else does." : "."))
             : NetAddresses.TailscaleInstalled()
                 ? new("Tailscale", noWayIn ? "Recommended" : "Optional", "Tailscale is installed but not connected. Sign in to Tailscale to use it.")
                 : new("Tailscale", noWayIn ? "Recommended" : "Unavailable", noWayIn
