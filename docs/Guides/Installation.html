@@ -96,6 +96,21 @@
         Windows and <code>~/.local/share/MelonInstall</code> on Linux.
       </p>
 
+      <h3 id="macos-server-check">Check the server on Apple silicon</h3>
+      <p>
+        If you downloaded <code>Melon-osx-arm64.zip</code>, open Terminal in
+        the extracted folder containing <code>Server</code> and <code>CLI</code>.
+        You can check that the bundled server runs before setting up MongoDB.
+      </p>
+      <pre><code class="language-bash">./Server/MelonWebApi --version
+./Server/MelonWebApi --help</code></pre>
+      <p>
+        The first command prints the release version and the second lists
+        server options. Both exit without starting a service. If either fails,
+        include the release tag, macOS version, and the error in your report.
+        These checks do not exercise database access, scanning, or playback.
+      </p>
+
       <h2 id="first-time-setup">First Time Setup</h2>
       <p>
         MelonGUI or MelonCLI starts the server and walks you through setup. You'll
